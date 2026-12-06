@@ -9,12 +9,7 @@ import type {
   SandboxRunner,
 } from '../core/contracts.ts';
 import { hasUncertainTermination } from '../core/errors.ts';
-import {
-  buildAgentPrompt,
-  ModelOptionsSchema,
-  STAGE_SCHEMA,
-  type ModelOptions,
-} from './agent-prompt.ts';
+import { buildAgentPrompt, ModelOptionsSchema, STAGE_SCHEMA } from './agent-prompt.ts';
 import { execute, type Executor } from './process.ts';
 import {
   CodexSandbox,
@@ -24,10 +19,13 @@ import {
   type CodexOptions,
 } from './sandbox.ts';
 
-export const CodexModelOptionsSchema = ModelOptionsSchema;
+export const CodexModelOptionsSchema = ModelOptionsSchema.extend({
+  planModel: ModelOptionsSchema.shape.model,
+});
+type CodexModelOptions = z.infer<typeof CodexModelOptionsSchema>;
 export { buildAgentPrompt };
 
-interface RunnerOptions extends CodexOptions, ModelOptions {
+interface RunnerOptions extends CodexOptions, CodexModelOptions {
   /** Tests may supply a fake doctor; this is never evidence of real isolation. */
   sandbox?: Pick<SandboxRunner, 'doctor'>;
 }
@@ -84,20 +82,14 @@ export class CodexRunner implements AgentRunner {
   private readonly codexPath: string;
   private readonly executor: Executor;
   private readonly sandbox: Pick<SandboxRunner, 'doctor'>;
-  private readonly modelArgs: string[];
+  private readonly modelOptions: CodexModelOptions;
 
   constructor(options: RunnerOptions) {
-    const { model, reasoningEffort } = CodexModelOptionsSchema.parse(options);
+    this.modelOptions = CodexModelOptionsSchema.parse(options);
     this.home = resolve(options.home);
     this.codexPath = options.codexPath ?? 'codex';
     this.executor = options.executor ?? execute;
     this.sandbox = options.sandbox ?? new CodexSandbox(options);
-    this.modelArgs = [
-      ...(model ? ['--model', model] : []),
-      ...(reasoningEffort
-        ? ['-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`]
-        : []),
-    ];
   }
 
   async run<S extends AgentStage>(
@@ -135,6 +127,8 @@ export class CodexRunner implements AgentRunner {
       });
       // A custom permission profile enforces stricter reads than the broad legacy sandbox flag.
       // Do not pass --sandbox alongside it: that would select a different permission policy.
+      const { model, planModel, reasoningEffort } = this.modelOptions;
+      const stageModel = stage === 'plan' ? (planModel ?? model) : model;
       const result = await executeSandbox(
         {
           command: session.codexExecutable ?? this.codexPath,
@@ -143,7 +137,10 @@ export class CodexRunner implements AgentRunner {
             '-a',
             'never',
             'exec',
-            ...this.modelArgs,
+            ...(stageModel ? ['--model', stageModel] : []),
+            ...(reasoningEffort
+              ? ['-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`]
+              : []),
             '--ignore-user-config',
             '--ignore-rules',
             '--strict-config',

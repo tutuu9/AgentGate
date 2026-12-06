@@ -141,8 +141,10 @@ function modelOptions() {
   const model = byId('model').value.trim();
   const reasoningEffort = byId('reasoning-effort').value;
   const provider = byId('provider').value;
+  const planModel = byId('plan-model').value.trim();
   return {
     ...(model ? { model } : {}),
+    ...(provider === 'codex' && planModel ? { planModel } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
     provider,
     // The server rejects a Claude request unless the user ticked the explicit acceptance.
@@ -152,8 +154,9 @@ function modelOptions() {
   };
 }
 
-function showProviderBoundary() {
+function showProviderOptions() {
   const claude = byId('provider').value === 'claude';
+  byId('plan-model-option').hidden = claude;
   byId('claude-boundary').hidden = !claude;
   if (!claude) byId('accept-claude-boundary').checked = false;
 }
@@ -754,7 +757,8 @@ byId('start-form').addEventListener('submit', (event) => {
     ...modelOptions(),
   });
 });
-byId('provider').addEventListener('change', showProviderBoundary);
+byId('provider').addEventListener('change', showProviderOptions);
+showProviderOptions();
 byId('retry-request').addEventListener('click', () => {
   if (pendingRequest) void submitPendingRequest();
 });
