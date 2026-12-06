@@ -235,6 +235,50 @@ test('Codex uses the explicitly selected model and reasoning effort for every st
   }
 });
 
+test('Codex applies the planning override to plans and revisions only', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'agentgate-plan-model-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const worktree = join(directory, 'checkout');
+  await mkdir(worktree);
+
+  for (const model of ['gpt-worker', undefined]) {
+    const run = fixtureRun(worktree);
+    const capturedModels: Array<string | undefined> = [];
+    const responses = [
+      plan,
+      plan,
+      { summary: 'Implemented' },
+      { summary: 'Repaired' },
+      { summary: 'Reviewed', findings: [] },
+    ];
+    const runner = new CodexRunner({
+      home: join(directory, 'home'),
+      codexPath: process.execPath,
+      model,
+      planModel: 'gpt-planner',
+      sandbox: {
+        doctor: async () => [{ name: 'fake', ok: true, detail: 'Not isolation evidence' }],
+      },
+      executor: async ({ args }) => {
+        const modelFlags = args.filter((arg) => arg === '--model');
+        assert.ok(modelFlags.length <= 1);
+        capturedModels.push(modelFlags.length ? args[args.indexOf('--model') + 1] : undefined);
+        return { exitCode: 0, stdout: transcript(responses.shift()), stderr: '', durationMs: 1 };
+      },
+    });
+
+    await runner.run('plan', { run });
+    await runner.run('plan', { run, feedback: 'Narrow the plan.' });
+    run.plan = plan;
+    run.planApproval = 'approved';
+    await runner.run('implement', { run });
+    await runner.run('implement', { run, feedback: 'Fix the failing check.' });
+    await runner.run('review', { run, diff: 'diff data' });
+
+    assert.deepEqual(capturedModels, ['gpt-planner', 'gpt-planner', model, model, model]);
+  }
+});
+
 test('Codex rejects invalid model selection before doctor or execution', () => {
   let calls = 0;
   const options = {
@@ -251,8 +295,10 @@ test('Codex rejects invalid model selection before doctor or execution', () => {
       throw new Error('must not run');
     },
   };
-  for (const model of ['', '-injected-option', 'model\nother', 'model name', 'a'.repeat(129)])
+  for (const model of ['', '-injected-option', 'model\nother', 'model name', 'a'.repeat(129)]) {
     assert.throws(() => new CodexRunner({ ...options, model }), /model/i);
+    assert.throws(() => new CodexRunner({ ...options, planModel: model }), /planModel/);
+  }
   assert.throws(
     () => new CodexRunner({ ...options, reasoningEffort: 'unsupported' as never }),
     /reasoningEffort/,

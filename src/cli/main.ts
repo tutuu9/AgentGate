@@ -42,6 +42,7 @@ Run/resume options:
                                Required with --provider claude: Claude Code file tools are
                                limited by its permission rules, not an OS sandbox
   --model <id>                 Explicit model identifier for the selected provider
+  --plan-model <id>            Override the model used for Codex planning and revisions
   --reasoning-effort <effort>   low, medium, high, xhigh, or max
 Provider and model options apply to this invocation only; repeat them when resuming.
 Doctor also accepts --provider and --accept-claude-permission-boundary.
@@ -76,6 +77,7 @@ export async function main(argv: string[]): Promise<number> {
       name: { type: 'string' },
       checks: { type: 'string' },
       model: { type: 'string' },
+      'plan-model': { type: 'string' },
       'reasoning-effort': { type: 'string' },
       provider: { type: 'string' },
       'accept-claude-permission-boundary': { type: 'boolean' },
@@ -105,11 +107,15 @@ export async function main(argv: string[]): Promise<number> {
   )
     throw new Error('Use: agentgate web [--port <port>] [--home <path>]');
   if (
-    (values.model !== undefined || values['reasoning-effort'] !== undefined) &&
+    (values.model !== undefined ||
+      values['plan-model'] !== undefined ||
+      values['reasoning-effort'] !== undefined) &&
     command !== 'run' &&
     command !== 'resume'
   )
-    throw new Error('--model and --reasoning-effort are only supported for run and resume.');
+    throw new Error(
+      '--model, --plan-model, and --reasoning-effort are only supported for run and resume.',
+    );
   const acceptBoundary = values['accept-claude-permission-boundary'] === true;
   if (
     (values.provider !== undefined || acceptBoundary) &&
@@ -128,6 +134,7 @@ export async function main(argv: string[]): Promise<number> {
     );
   const selection = AgentSelectionSchema.parse({
     model: values.model,
+    planModel: values['plan-model'],
     reasoningEffort: values['reasoning-effort'],
     provider: provider.data,
     ...(acceptBoundary ? { acceptClaudePermissionBoundary: true } : {}),
