@@ -3,9 +3,14 @@ import { z } from 'zod';
 import type { AgentRunner, GitHubGateway, Run, SandboxRunner } from '../core/contracts.ts';
 import { hasUncertainTermination } from '../core/errors.ts';
 import { cleanTerminal } from '../core/safety.ts';
-import { FileRunStore } from '../core/store.ts';
+import { FileRunStore, withRunLock } from '../core/store.ts';
+import { checkCodexEnvironment } from '../adapters/doctor.ts';
+import type { Executor } from '../adapters/process.ts';
+import { browserCheck } from './doctor.ts';
 import { Workflow } from '../core/workflow.ts';
 import {
+  DoctorRequestSchema,
+  type DoctorRequest,
   ResumeRequestSchema,
   StartRequestSchema,
   WebError,
@@ -24,6 +29,7 @@ export interface WebControllerOptions {
   store: FileRunStore;
   git: GitHubGateway;
   sandbox: SandboxRunner;
+  hostExecutor?: Executor;
   createAgent: (selection: AgentSelection) => AgentRunner;
 }
 
@@ -85,6 +91,10 @@ export class WebController {
     const operation = this.operations.get(identifier(id));
     if (!operation) throw new WebError(404, 'Operation not found in this server session.');
     return browserCopy(operation);
+  }
+
+  doctor(input: DoctorRequest): WebOperation {
+    return this.begin('doctor', DoctorRequestSchema.parse(input));
   }
 
   start(input: StartRequest): WebOperation {
@@ -193,6 +203,15 @@ export class WebController {
     const { operation, abort, ui } = active;
     try {
       abort.signal.throwIfAborted();
+      if (operation.kind === 'doctor') {
+        const checks = await withRunLock(this.options.store, () =>
+          checkCodexEnvironment(this.options.sandbox, abort.signal, this.options.hostExecutor),
+        );
+        abort.signal.throwIfAborted();
+        operation.checks = checks.map(browserCheck);
+        operation.status = 'completed';
+        return;
+      }
       const workflow = new Workflow({
         store: this.options.store,
         git: this.options.git,
@@ -218,7 +237,8 @@ export class WebController {
       operation.status = 'completed';
     } catch (error) {
       operation.status = 'failed';
-      operation.error = errorMessage(error);
+      operation.error =
+        operation.kind === 'doctor' ? doctorError(error, abort.signal) : errorMessage(error);
     } finally {
       ui.close();
       if (this.active === active) this.active = undefined;
@@ -246,28 +266,22 @@ export class WebController {
 
   private async inspectUnderLock(id: string, signal: AbortSignal): Promise<{ diff: string }> {
     signal.throwIfAborted();
-    const release = await this.options.store.acquireLock();
-    let retain = false;
-    try {
+    return withRunLock(this.options.store, async () => {
       signal.throwIfAborted();
       const run = await this.options.store.getRun(id);
       await this.options.git.snapshot(run.worktree, signal);
       return browserCopy({
         diff: await this.options.git.diff(run.worktree, run.baseCommit, signal),
       });
-    } catch (error) {
-      retain = hasUncertainTermination(error);
-      if (retain) {
-        throw new Error(
-          'Process shutdown could not be verified. The run lock is retained; follow the documented stale-lock recovery before another execution.',
-          { cause: error },
-        );
-      }
-      throw error;
-    } finally {
-      if (!retain) await release();
-    }
+    });
   }
+}
+
+function doctorError(error: unknown, signal: AbortSignal): string {
+  if (hasUncertainTermination(error))
+    return 'Shutdown could not be verified. The run lock is retained. Follow the documented stale-lock recovery steps.';
+  if (signal.aborted) return 'Codex check cancelled.';
+  return 'Could not complete the Codex check. Check the run lock and retry agentgate doctor in your terminal.';
 }
 
 function identifier(value: string): string {

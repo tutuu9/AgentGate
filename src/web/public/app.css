@@ -409,6 +409,43 @@ code {
 .model-options {
   margin-top: 0.8rem;
 }
+.doctor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.doctor-actions .hint {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+#doctor-report h3 {
+  margin: 1rem 0 0.6rem;
+}
+.doctor-checks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+}
+.doctor-checks li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.doctor-checks .status {
+  text-align: center;
+}
+.doctor-checks .hint {
+  margin: 0.2rem 0 0.35rem;
+}
 summary {
   width: fit-content;
   color: var(--summary);
@@ -569,10 +606,12 @@ summary {
   font-size: 0.8rem;
   font-weight: 600;
 }
+.status[data-status='PASS'],
 .status[data-status='completed'] {
   color: var(--success);
   background: var(--success-bg);
 }
+.status[data-status='BLOCKED'],
 .status[data-status='failed'],
 .status[data-status='blocked'],
 .status[data-status='cancelled'] {

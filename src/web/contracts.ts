@@ -7,6 +7,13 @@ import type { PullRequestDraft } from '../core/publication.ts';
 const ResumeRequestShape = ModelOptionsSchema.extend(ProviderSelectionShape).extend({
   requestId: z.string().uuid(),
 });
+export const DoctorRequestSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    provider: z.literal('codex'),
+  })
+  .strict();
+export type DoctorRequest = z.infer<typeof DoctorRequestSchema>;
 export const ResumeRequestSchema = ResumeRequestShape.strict().superRefine(checkProviderSelection);
 export const StartRequestSchema = ResumeRequestShape.extend({
   repo: RepoSchema.shape.name,
@@ -37,12 +44,13 @@ export type PromptReply = z.infer<typeof PromptReplySchema>;
 
 export interface WebOperation {
   id: string;
-  kind: 'start' | 'resume';
+  kind: 'start' | 'resume' | 'doctor';
   requestId: string;
   status: 'running' | 'completed' | 'failed' | 'cancelling';
   runId?: string;
   error?: string;
   resultStatus?: Run['status'];
+  checks?: { label: string; ok: boolean; hint?: string }[];
 }
 
 export interface PendingPrompt {

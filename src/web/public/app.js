@@ -119,7 +119,11 @@ function setConnection(ok) {
 function applyAvailability() {
   const unavailable = !connected || actionBusy;
   // While a workflow runs the form is unusable anyway; keep the pending decision in focus.
-  const collapsed = Boolean(state?.busy) && !pendingRequest;
+  const checking =
+    state?.operation?.kind === 'doctor' &&
+    ['running', 'cancelling'].includes(state.operation.status);
+  const collapsed = Boolean(state?.busy) && !pendingRequest && !checking;
+  byId('codex-doctor').hidden = collapsed || byId('provider').value !== 'codex';
   byId('new-run').dataset.collapsed = String(collapsed);
   byId('start-form').hidden = collapsed;
   byId('start-busy').hidden = !collapsed;
@@ -156,6 +160,7 @@ function showProviderBoundary() {
   const claude = byId('provider').value === 'claude';
   byId('claude-boundary').hidden = !claude;
   if (!claude) byId('accept-claude-boundary').checked = false;
+  applyAvailability();
 }
 
 async function performAction(action) {
@@ -260,14 +265,35 @@ function renderRunList(runs) {
   if (!runs.length) byId('run-list').append(element('p', 'No runs yet.', 'hint'));
 }
 
+function renderDoctor(checks) {
+  const report = byId('doctor-report');
+  report.replaceChildren();
+  if (!checks?.length) return;
+  const blocked = checks.filter((check) => !check.ok).length;
+  const summary = blocked
+    ? `Codex · ${blocked} of ${checks.length} checks blocked`
+    : `Codex · All ${checks.length} checks passed`;
+  const list = element('ul', undefined, 'doctor-checks');
+  for (const check of checks) {
+    const row = element('li');
+    const description = element('div', check.label);
+    if (check.hint) description.append(element('p', check.hint, 'hint'));
+    row.append(statusBadge(check.ok ? 'PASS' : 'BLOCKED'), description);
+    list.append(row);
+  }
+  report.append(element('h3', summary), list);
+}
+
 function renderOperation(operation) {
   const key = JSON.stringify([operation, state.prompt?.id]);
   if (operationKey === key) return;
   operationKey = key;
   const container = byId('operation');
   container.replaceChildren();
-  container.hidden = !operation;
-  if (!operation) return;
+  const doctor = operation?.kind === 'doctor';
+  renderDoctor(doctor ? operation.checks : undefined);
+  container.hidden = !operation || (doctor && operation.status === 'completed');
+  if (container.hidden) return;
   const description = element('div');
   const waiting = state.prompt?.operationId === operation.id;
   const title =
@@ -279,21 +305,25 @@ function renderOperation(operation) {
           ? `Operation finished${operation.resultStatus ? `: ${operation.resultStatus.replaceAll('_', ' ')}` : ''}`
           : waiting
             ? 'Your decision is needed'
-            : 'Workflow is running';
+            : doctor
+              ? 'Checking the Codex environment…'
+              : 'Workflow is running';
   description.append(element('p', title));
   description.append(
     element(
       'small',
       operation.error ||
-        (operation.runId
-          ? `Run ${operation.runId}`
-          : 'Checking prerequisites and preparing the run.'),
+        (doctor
+          ? 'Wait for the check to finish before starting a run.'
+          : operation.runId
+            ? `Run ${operation.runId}`
+            : 'Checking prerequisites and preparing the run.'),
     ),
   );
   container.append(description);
   if (operation.status === 'running' || operation.status === 'cancelling') {
     const cancel = button(
-      'Stop run',
+      doctor ? 'Cancel check' : 'Stop run',
       () => performAction(() => api(`/api/operations/${operation.id}/cancel`, {})),
       'danger',
     );
@@ -746,6 +776,9 @@ async function poll() {
   if (!invalidSession) setTimeout(poll, 1000);
 }
 
+byId('check-codex').addEventListener('click', () => {
+  if (byId('provider').value === 'codex') startRequest('/api/doctor', { provider: 'codex' });
+});
 byId('start-form').addEventListener('submit', (event) => {
   event.preventDefault();
   startRequest('/api/runs', {

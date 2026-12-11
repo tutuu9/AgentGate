@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { cleanTerminal, scrubForStorage } from '../core/safety.ts';
 import { WebController, type WebControllerOptions } from './controller.ts';
 import {
+  DoctorRequestSchema,
   PromptReplySchema,
   ResumeRequestSchema,
   StartRequestSchema,
@@ -135,6 +136,8 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     )
       throw new WebError(415, 'Requests must use application/json.');
     const body = await readJson(request);
+    if (path === '/api/doctor')
+      return sendJson(response, 202, controller.doctor(DoctorRequestSchema.parse(body)));
     if (path === '/api/runs')
       return sendJson(response, 202, controller.start(StartRequestSchema.parse(body)));
     const resume = path.match(/^\/api\/runs\/([^/]+)\/resume$/);

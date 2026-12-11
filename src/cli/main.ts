@@ -6,15 +6,14 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { CheckSchema, RepoSchema } from '../core/contracts.ts';
-import { FileRunStore } from '../core/store.ts';
-import { hasUncertainTermination } from '../core/errors.ts';
+import { FileRunStore, withRunLock } from '../core/store.ts';
+import { checkCodexEnvironment, codexRecoveryHint } from '../adapters/doctor.ts';
 import { cleanTerminal, redact } from '../core/safety.ts';
 import { Workflow } from '../core/workflow.ts';
 import { ClaudeRunner } from '../adapters/claude.ts';
 import { AgentSelectionSchema, createAgentRunner, ProviderSchema } from '../adapters/providers.ts';
 import { CodexSandbox } from '../adapters/sandbox.ts';
 import { GitHubCli } from '../adapters/github.ts';
-import { execute } from '../adapters/process.ts';
 import { TerminalInteraction } from './terminal.ts';
 import { startWebServer } from '../web/server.ts';
 
@@ -175,33 +174,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === 'doctor') {
       return await withRunLock(store, async () => {
-        const checks = [{ name: 'node', ok: true, detail: process.version }];
-        for (const [name, executable, args] of [
-          ['git', 'git', ['--version']],
-          ['github', process.env.AGENTGATE_GH_PATH ?? 'gh', ['auth', 'status']],
-        ] as const) {
-          try {
-            const result = await execute({
-              command: executable,
-              args: [...args],
-              timeoutMs: 20_000,
-              signal: abort.signal,
-            });
-            checks.push({
-              name,
-              ok: result.exitCode === 0,
-              detail:
-                result.exitCode === 0
-                  ? 'Available'
-                  : 'Unavailable or not authenticated; configure this tool yourself.',
-            });
-          } catch (error) {
-            if (hasUncertainTermination(error)) throw error;
-            abort.signal.throwIfAborted();
-            checks.push({ name, ok: false, detail: errorMessage(error) });
-          }
-        }
-        checks.push(...(await sandbox.doctor(abort.signal)));
+        const checks = await checkCodexEnvironment(sandbox, abort.signal);
         if (provider.data === 'claude')
           checks.push(
             ...(await new ClaudeRunner({
@@ -212,8 +185,11 @@ export async function main(argv: string[]): Promise<number> {
           );
         if (values.json) show(JSON.stringify(checks, null, 2));
         else
-          for (const check of checks)
+          for (const check of checks) {
             show(`${check.ok ? 'PASS' : 'BLOCKED'} ${check.name}: ${check.detail}`);
+            if (!check.ok && provider.data === 'codex')
+              show(`  Next step: ${codexRecoveryHint(check.name)}`);
+          }
         return checks.every((check) => check.ok) ? 0 : 2;
       });
     }
@@ -310,25 +286,6 @@ export async function main(argv: string[]): Promise<number> {
     ui?.close();
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
-  }
-}
-
-async function withRunLock<T>(store: FileRunStore, operation: () => Promise<T>): Promise<T> {
-  const release = await store.acquireLock();
-  let retain = false;
-  try {
-    return await operation();
-  } catch (error) {
-    retain = hasUncertainTermination(error);
-    if (retain) {
-      throw new Error(
-        'Process shutdown could not be verified. The run lock is retained; follow the documented stale-lock recovery before another execution.',
-        { cause: error },
-      );
-    }
-    throw error;
-  } finally {
-    if (!retain) await release();
   }
 }
 

@@ -15,6 +15,127 @@ function deferred() {
   return { promise, resolve };
 }
 
+const doctorRequest = () => ({
+  method: 'POST' as const,
+  body: { requestId: randomUUID(), provider: 'codex' },
+});
+
+test('web doctor uses a protected Codex-only request without workflow options', async (t) => {
+  const f = await webFixture(t);
+  const request = doctorRequest();
+  for (const [header, status] of [
+    ['X-AgentGate-Token', 401],
+    ['Origin', 403],
+  ] as const) {
+    const response = await f.send('/api/doctor', { ...request, headers: { [header]: undefined } });
+    assert.equal(response.status, status);
+  }
+  for (const fields of [
+    { provider: 'claude' },
+    { requestId: 'invalid' },
+    { repo: 'example' },
+    { model: 'x' },
+    { acceptClaudePermissionBoundary: true },
+  ]) {
+    const response = await f.send('/api/doctor', {
+      ...request,
+      body: { ...request.body, ...fields },
+    });
+    assert.equal(response.status, 400);
+  }
+  assert.equal((await f.getState()).operation, null);
+});
+
+test('web doctor needs no repo, returns safe results once and never replaces preflight', async (t) => {
+  const f = await webFixture(t);
+  const repos = t.mock.method(f.store, 'listRepos', async () => []);
+  let calls = 0;
+  f.sandbox.doctor = async () => {
+    calls++;
+    return calls === 1 ? [{ name: 'codex-auth', ok: true, detail: 'private process output' }] : [];
+  };
+  assert.deepEqual((await f.getState()).repos, []);
+  const request = doctorRequest();
+  const first = await f.json<WebOperation>('/api/doctor', request);
+  const result = await f.finished(first.id);
+  assert.equal(result.kind, 'doctor');
+  assert.equal(result.status, 'completed');
+  assert.equal(result.runId, undefined);
+  assert.deepEqual(result.checks?.at(-1), { label: 'ChatGPT login', ok: true });
+  assert.doesNotMatch(JSON.stringify(await f.getState()), /private process output/);
+  assert.equal((await f.json<WebOperation>('/api/doctor', request)).id, first.id);
+  assert.equal(calls, 1);
+  assert.deepEqual(f.state.modelOptions, []);
+  assert.deepEqual(await f.store.listRuns(), []);
+  repos.mock.restore();
+  const run = await f.start();
+  assert.match((await f.finished(run.id)).error ?? '', /No sandbox isolation evidence/);
+  assert.equal(calls, 2);
+  assert.deepEqual(f.state.stages, []);
+});
+
+test('web doctor blocks missing evidence and withholds untrusted diagnostics', async (t) => {
+  const f = await webFixture(t);
+  f.sandbox.doctor = async () => [];
+  const check = async () =>
+    f.finished((await f.json<WebOperation>('/api/doctor', doctorRequest())).id);
+  const empty = await check();
+  assert.equal(empty.checks?.at(-1)?.ok, false);
+  assert.equal(empty.checks?.at(-1)?.label, 'Sandbox isolation evidence');
+  assert.match(empty.checks?.at(-1)?.hint ?? '', /evidence/);
+  f.sandbox.doctor = async () => [{ name: 'private path', ok: false, detail: 'raw stderr' }];
+  const unknown = await check();
+  assert.doesNotMatch(JSON.stringify(unknown), /private path|raw stderr/);
+  assert.equal(unknown.checks?.at(-1)?.ok, false);
+  assert.match(unknown.checks?.at(-1)?.hint ?? '', /agentgate doctor/);
+  f.sandbox.doctor = async () => [{ name: 'codex-auth', ok: false, detail: 'raw stderr' }];
+  const auth = await check();
+  assert.match(auth.checks?.at(-1)?.hint ?? '', /CODEX_HOME.*codex login.*ChatGPT/);
+  assert.doesNotMatch(JSON.stringify(auth), /raw stderr/);
+  f.sandbox.doctor = async () => {
+    throw new Error('raw stderr');
+  };
+  const failure = await check();
+  assert.equal(failure.status, 'failed');
+  assert.doesNotMatch(JSON.stringify(failure), /raw stderr/);
+});
+
+test('web doctor reserves the controller and run lock until cancellation settles', async (t) => {
+  const f = await webFixture(t);
+  const entered = deferred();
+  f.sandbox.doctor = async (signal) => {
+    assert.ok(signal);
+    entered.resolve();
+    await new Promise<void>((resolve) =>
+      signal.addEventListener('abort', () => resolve(), { once: true }),
+    );
+    return [];
+  };
+  const operation = await f.json<WebOperation>('/api/doctor', doctorRequest());
+  await entered.promise;
+  await assert.rejects(f.store.acquireLock(), /holds the run lock/);
+  assert.equal((await f.send('/api/doctor', doctorRequest())).status, 409);
+  assert.equal((await f.send('/api/runs', { method: 'POST', body: f.startBody() })).status, 409);
+  await f.json(`/api/operations/${operation.id}/cancel`, { method: 'POST', body: {} });
+  const cancelled = await f.finished(operation.id);
+  assert.match(cancelled.error ?? '', /cancelled/);
+  assert.equal(cancelled.checks, undefined);
+  const release = await f.store.acquireLock();
+  await release();
+});
+
+test('web doctor retains the run lock after uncertain shutdown', async (t) => {
+  const f = await webFixture(t);
+  f.sandbox.doctor = async () => {
+    throw Object.assign(new Error('private output'), { kind: 'termination' });
+  };
+  const operation = await f.json<WebOperation>('/api/doctor', doctorRequest());
+  const failed = await f.finished(operation.id);
+  assert.match(failed.error ?? '', /lock is retained/);
+  assert.doesNotMatch(JSON.stringify(failed), /private output/);
+  await assert.rejects(f.store.acquireLock(), /holds the run lock/);
+});
+
 test('web workflow requires plan, dependency, and exact-commit publication decisions', async (t) => {
   const f = await webFixture(t);
   const operation = await f.start({

@@ -147,6 +147,9 @@ export async function webFixture(t: Pick<TestContext, 'after'>) {
     store,
     git,
     sandbox,
+    async hostExecutor() {
+      return { exitCode: 0, stdout: '', stderr: '', durationMs: 1 };
+    },
     createAgent(modelOptions: unknown) {
       state.modelOptions.push(modelOptions);
       return agent;

@@ -114,6 +114,24 @@
               </details>
             </fieldset>
           </form>
+          <div id="codex-doctor" hidden>
+            <div class="doctor-actions">
+              <button
+                id="check-codex"
+                type="button"
+                aria-describedby="doctor-note"
+                data-idle-control
+                disabled
+              >
+                Check Codex environment
+              </button>
+              <p id="doctor-note" class="hint">
+                Runs local tools, creates temporary files and tests network access to
+                <code>1.1.1.1:443</code>. No model calls.
+              </p>
+            </div>
+            <div id="doctor-report" role="status"></div>
+          </div>
           <p id="no-repositories" class="hint" hidden>
             Register a local repository in your terminal first:
             <code>agentgate repo add &lt;local-path&gt;</code>. If you use a custom state directory,
