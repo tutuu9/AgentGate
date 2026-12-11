@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { RepoSchema, RunSchema, type RepoProfile, type Run } from './contracts.ts';
+import { hasUncertainTermination } from './errors.ts';
 import { scrubForStorage } from './safety.ts';
 
 const LockSchema = z.object({
@@ -41,6 +42,25 @@ function samePath(left: string, right: string): boolean {
 function within(parent: string, child: string): boolean {
   const path = relative(parent, child);
   return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`));
+}
+
+export async function withRunLock<T>(store: FileRunStore, operation: () => Promise<T>): Promise<T> {
+  const release = await store.acquireLock();
+  let retain = false;
+  try {
+    return await operation();
+  } catch (error) {
+    retain = hasUncertainTermination(error);
+    if (retain) {
+      throw new Error(
+        'Process shutdown could not be verified. The run lock is retained; follow the documented stale-lock recovery before another execution.',
+        { cause: error },
+      );
+    }
+    throw error;
+  } finally {
+    if (!retain) await release();
+  }
 }
 
 export class FileRunStore {
