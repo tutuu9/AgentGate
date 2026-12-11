@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { DoctorCheck } from '../src/core/contracts.ts';
+import { CODEX_VERSION } from '../src/adapters/sandbox.ts';
 
 async function doctor(t: TestContext, checks: DoctorCheck[], json = true) {
   const root = await mkdtemp(join(tmpdir(), 'agentgate-doctor-'));
@@ -63,4 +64,22 @@ test('doctor preserves the JSON check shape and propagates sandbox failures', as
     assert.equal(result.status, ok ? 0 : 2);
     assert.deepEqual(JSON.parse(result.stdout).at(-1), check);
   }
+});
+
+test('terminal doctor suggests recovery only for blocked checks', async (t) => {
+  const result = await doctor(
+    t,
+    [
+      { name: 'codex-version', ok: false, detail: 'Version mismatch.' },
+      { name: 'codex-auth', ok: false, detail: 'Signed out.' },
+      { name: 'sandbox-read-network', ok: false, detail: 'Probe failed.' },
+      { name: 'sandbox-write', ok: true, detail: 'Fixture only.' },
+    ],
+    false,
+  );
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout.match(/Next step:/g)?.length, 3);
+  assert.ok(result.stdout.includes(`Codex CLI ${CODEX_VERSION}`));
+  assert.match(result.stdout, /CODEX_HOME.*codex login.*ChatGPT/);
+  assert.match(result.stdout, /1\.1\.1\.1:443/);
 });

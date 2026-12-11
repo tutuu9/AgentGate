@@ -1,6 +1,41 @@
 import type { DoctorCheck, SandboxRunner } from '../core/contracts.ts';
 import { hasUncertainTermination } from '../core/errors.ts';
 import { execute, type Executor } from './process.ts';
+import { CODEX_VERSION } from './sandbox.ts';
+
+/** Recovery text is selected locally, never derived from subprocess output. */
+export function codexRecoveryHint(name: string): string {
+  switch (name) {
+    case 'node':
+      return 'Select Node.js 24 and restart AgentGate.';
+    case 'git':
+      return 'Install Git or add it to PATH, then verify git --version.';
+    case 'github':
+      return 'Check gh auth status. If signed out, run gh auth login. If gh is missing, set AGENTGATE_GH_PATH to its executable.';
+    case 'codex-version':
+    case 'sandbox-interface':
+    case 'codex-prerequisites':
+      return `Set AGENTGATE_CODEX_PATH to the native Codex CLI ${CODEX_VERSION} executable and restart AgentGate.`;
+    case 'codex-auth':
+      return 'Set CODEX_HOME to the codex folder in your AgentGate state directory, then run codex login and choose ChatGPT.';
+    case 'codex-integrations':
+    case 'codex-mcp':
+      return 'Check the dedicated Codex profile and managed defaults for enabled integrations, hooks or MCP servers.';
+    case 'platform':
+      return 'Use a supported native Windows or Ubuntu 24.04 host. See the platform requirements in the README.';
+    case 'sandbox-read-network':
+    case 'sandbox-write-network':
+      return 'Check host connectivity to 1.1.1.1:443. Keep sandbox networking disabled. Review the network probe in agentgate doctor before retrying.';
+    case 'linux-process-supervision':
+      return 'Check the systemd user manager, user bus and cgroup v2 prerequisites in the README.';
+    case 'linux-workflow-support':
+      return 'Resolve the blocked Linux prerequisites or isolation checks above, then retry.';
+    case 'sandbox-evidence':
+      return 'Repeat the check. If evidence is still missing, verify the native sandbox setup before starting a run.';
+    default:
+      return 'Review the sandbox requirements in the README and rerun agentgate doctor in your terminal.';
+  }
+}
 
 /** Call under the run lock. Host checks alone can never establish isolation. */
 export async function checkCodexEnvironment(

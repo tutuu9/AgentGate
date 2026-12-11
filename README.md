@@ -149,6 +149,8 @@ agentgate doctor
 
 Every mandatory check must report `PASS`. `BLOCKED` means the requirement is unavailable or unverified. The doctor checks the CLI contract and authentication and attempts real filesystem/network probes. It makes a diagnostic TCP connection to `1.1.1.1:443` from the controller and tests denied connections from the sandbox; a missing baseline is blocked, not counted as isolation evidence. It does not invoke a model.
 
+If the sandbox returns no evidence, `doctor` reports `BLOCKED sandbox-evidence` and exits with code 2. In Codex mode, blocked checks include a suggested next step. For example, check `gh auth status` and sign in with `gh auth login` if needed. Run `agentgate doctor` again after fixing the problem. Suggestions are never executed automatically. The `--json` output keeps the same array of `name`, `ok` and `detail` fields.
+
 ## Run an Issue
 
 Replace the example paths, repository owner, and Issue number with a repository you control:
@@ -222,6 +224,8 @@ agentgate web --port 4317 --home /absolute/path/to/agentgate-state
 ```
 
 Open the private link printed in the terminal. The server binds only to `127.0.0.1`; the default port `0` chooses a free port. Keep it running while using the browser. Starting the server does not run a doctor, invoke a model, or start a workflow, and does not require an interactive terminal. The same native preflight and authentication checks run before every workflow start or resume.
+
+Select **Check Codex environment** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Selecting Claude hides the Codex button and report.
 
 The browser lists registered repositories and saved runs. Start an issue by URL, optionally select the provider, model and reasoning effort, and review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
 

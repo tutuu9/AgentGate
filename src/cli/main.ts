@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { CheckSchema, RepoSchema } from '../core/contracts.ts';
 import { FileRunStore, withRunLock } from '../core/store.ts';
-import { checkCodexEnvironment } from '../adapters/doctor.ts';
+import { checkCodexEnvironment, codexRecoveryHint } from '../adapters/doctor.ts';
 import { cleanTerminal, redact } from '../core/safety.ts';
 import { Workflow } from '../core/workflow.ts';
 import { ClaudeRunner } from '../adapters/claude.ts';
@@ -185,8 +185,11 @@ export async function main(argv: string[]): Promise<number> {
           );
         if (values.json) show(JSON.stringify(checks, null, 2));
         else
-          for (const check of checks)
+          for (const check of checks) {
             show(`${check.ok ? 'PASS' : 'BLOCKED'} ${check.name}: ${check.detail}`);
+            if (!check.ok && provider.data === 'codex')
+              show(`  Next step: ${codexRecoveryHint(check.name)}`);
+          }
         return checks.every((check) => check.ok) ? 0 : 2;
       });
     }

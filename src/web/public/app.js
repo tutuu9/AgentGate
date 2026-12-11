@@ -276,7 +276,9 @@ function renderDoctor(checks) {
   const list = element('ul', undefined, 'doctor-checks');
   for (const check of checks) {
     const row = element('li');
-    row.append(statusBadge(check.ok ? 'PASS' : 'BLOCKED'), element('span', check.label));
+    const description = element('div', check.label);
+    if (check.hint) description.append(element('p', check.hint, 'hint'));
+    row.append(statusBadge(check.ok ? 'PASS' : 'BLOCKED'), description);
     list.append(row);
   }
   report.append(element('h3', summary), list);
@@ -774,6 +776,9 @@ async function poll() {
   if (!invalidSession) setTimeout(poll, 1000);
 }
 
+byId('check-codex').addEventListener('click', () => {
+  if (byId('provider').value === 'codex') startRequest('/api/doctor', { provider: 'codex' });
+});
 byId('start-form').addEventListener('submit', (event) => {
   event.preventDefault();
   startRequest('/api/runs', {
@@ -783,9 +788,6 @@ byId('start-form').addEventListener('submit', (event) => {
   });
 });
 byId('provider').addEventListener('change', showProviderBoundary);
-byId('check-codex').addEventListener('click', () => {
-  if (byId('provider').value === 'codex') startRequest('/api/doctor', { provider: 'codex' });
-});
 byId('retry-request').addEventListener('click', () => {
   if (pendingRequest) void submitPendingRequest();
 });

@@ -443,6 +443,9 @@ code {
 .doctor-checks .status {
   text-align: center;
 }
+.doctor-checks .hint {
+  margin: 0.2rem 0 0.35rem;
+}
 summary {
   width: fit-content;
   color: var(--summary);

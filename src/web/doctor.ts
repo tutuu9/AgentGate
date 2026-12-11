@@ -1,4 +1,5 @@
 import type { DoctorCheck } from '../core/contracts.ts';
+import { codexRecoveryHint } from '../adapters/doctor.ts';
 
 // Adapter details can contain local paths and process output. Only send trusted labels.
 const labels = new Map([
@@ -27,5 +28,9 @@ const labels = new Map([
 ]);
 
 export function browserCheck({ name, ok }: DoctorCheck) {
-  return { label: labels.get(name) ?? 'Sandbox check', ok };
+  return {
+    label: labels.get(name) ?? 'Sandbox check',
+    ok,
+    ...(!ok ? { hint: codexRecoveryHint(name) } : {}),
+  };
 }

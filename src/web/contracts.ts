@@ -50,7 +50,7 @@ export interface WebOperation {
   runId?: string;
   error?: string;
   resultStatus?: Run['status'];
-  checks?: { label: string; ok: boolean }[];
+  checks?: { label: string; ok: boolean; hint?: string }[];
 }
 
 export interface PendingPrompt {

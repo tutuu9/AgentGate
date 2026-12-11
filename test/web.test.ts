@@ -82,10 +82,16 @@ test('web doctor blocks missing evidence and withholds untrusted diagnostics', a
   const empty = await check();
   assert.equal(empty.checks?.at(-1)?.ok, false);
   assert.equal(empty.checks?.at(-1)?.label, 'Sandbox isolation evidence');
+  assert.match(empty.checks?.at(-1)?.hint ?? '', /evidence/);
   f.sandbox.doctor = async () => [{ name: 'private path', ok: false, detail: 'raw stderr' }];
   const unknown = await check();
   assert.doesNotMatch(JSON.stringify(unknown), /private path|raw stderr/);
   assert.equal(unknown.checks?.at(-1)?.ok, false);
+  assert.match(unknown.checks?.at(-1)?.hint ?? '', /agentgate doctor/);
+  f.sandbox.doctor = async () => [{ name: 'codex-auth', ok: false, detail: 'raw stderr' }];
+  const auth = await check();
+  assert.match(auth.checks?.at(-1)?.hint ?? '', /CODEX_HOME.*codex login.*ChatGPT/);
+  assert.doesNotMatch(JSON.stringify(auth), /raw stderr/);
   f.sandbox.doctor = async () => {
     throw new Error('raw stderr');
   };
