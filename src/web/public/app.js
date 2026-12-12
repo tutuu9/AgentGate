@@ -619,6 +619,57 @@ function renderPrompt(prompt) {
   container.append(decision);
 }
 
+function runTimeline(id, open) {
+  const content = element('div');
+  const output = element('div');
+  output.setAttribute('aria-live', 'polite');
+  const refreshButton = button('Refresh timeline', load);
+  const toolbar = element('div', undefined, 'timeline-toolbar');
+  toolbar.append(element('span', 'Recorded transitions · UTC'), refreshButton);
+  content.append(toolbar, output);
+  const details = report('Run timeline', content, open);
+  details.dataset.timeline = id;
+  details.addEventListener('toggle', () => {
+    if (details.open) void load();
+  });
+
+  async function load() {
+    if (refreshButton.disabled || !details.isConnected) return;
+    refreshButton.disabled = true;
+    output.textContent = 'Loading timeline…';
+    try {
+      const history = await api(`/api/runs/${id}/history`);
+      output.replaceChildren();
+      if (history.truncated)
+        output.append(element('p', 'Only recent transitions are shown.', 'hint'));
+      if (history.incomplete)
+        output.append(
+          element('p', 'Incomplete history. Invalid or unfinished records were skipped.', 'hint'),
+        );
+      if (!history.events.length) {
+        output.append(element('p', 'No recorded transitions available.', 'hint'));
+        return;
+      }
+      const list = element('ol', undefined, 'timeline');
+      for (const event of history.events) {
+        const row = element('li');
+        const time = element('time', event.at.slice(0, 19).replace('T', ' '));
+        time.dateTime = event.at;
+        time.title = event.at;
+        row.append(time, statusBadge(event.status));
+        list.append(row);
+      }
+      output.append(list);
+      list.scrollTop = list.scrollHeight;
+    } catch {
+      output.textContent = 'Timeline unavailable. Refresh to try again.';
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
+  return details;
+}
+
 function renderSelectedRun(view) {
   const cachedDiff = state.busy ? undefined : inspectedDiffs.get(view.run.id);
   const diff = cachedDiff?.diff ?? view.diff;
@@ -629,6 +680,8 @@ function renderSelectedRun(view) {
   runKey = key;
   const run = view.run;
   const container = byId('selected-run');
+  const previous = container.querySelector('[data-timeline]');
+  const timeline = runTimeline(run.id, previous?.dataset.timeline === run.id && previous.open);
   container.replaceChildren();
   const header = element('div', undefined, 'run-header');
   const title = element('div');
@@ -650,6 +703,7 @@ function renderSelectedRun(view) {
       container.append(metadata([['Worktree', element('code', run.worktree)]]));
     if (run.plan && promptKind !== 'plan')
       container.append(report('Approved plan', planContent(run.plan), promptKind === 'prepared'));
+    container.append(timeline);
     return;
   }
   container.append(
@@ -692,6 +746,7 @@ function renderSelectedRun(view) {
       'hint',
     ),
   );
+  container.append(timeline);
   if (run.plan) container.append(report('Plan', planContent(run.plan), true));
   container.append(report('Mandatory checks', mandatoryChecks(run.repo.checks)));
   container.append(report('Check output', checkContent(run.checks), run.checks.length > 0));
