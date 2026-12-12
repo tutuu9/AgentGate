@@ -4,7 +4,7 @@ import type { AgentRunner, GitHubGateway, Run, SandboxRunner } from '../core/con
 import { hasUncertainTermination } from '../core/errors.ts';
 import { cleanTerminal } from '../core/safety.ts';
 import { FileRunStore, withRunLock } from '../core/store.ts';
-import { checkCodexEnvironment } from '../adapters/doctor.ts';
+import { checkEnvironmentReadiness } from '../adapters/doctor.ts';
 import type { Executor } from '../adapters/process.ts';
 import { browserCheck } from './doctor.ts';
 import { Workflow } from '../core/workflow.ts';
@@ -23,12 +23,13 @@ import {
   type WebState,
 } from './contracts.ts';
 import { BrowserInteraction, browserCopy } from './interaction.ts';
-import type { AgentSelection } from '../adapters/providers.ts';
+import { checkEnvironment, type AgentSelection } from '../adapters/providers.ts';
 
 export interface WebControllerOptions {
   store: FileRunStore;
   git: GitHubGateway;
   sandbox: SandboxRunner;
+  claudeSandbox?: (accept: boolean) => SandboxRunner;
   hostExecutor?: Executor;
   createAgent: (selection: AgentSelection) => AgentRunner;
 }
@@ -160,6 +161,7 @@ export class WebController {
   ): WebOperation {
     if (this.closing) throw new WebError(503, 'The local web server is shutting down.');
     const signature = JSON.stringify({ kind, runId, ...request });
+    // Retry the same request without granting consent to another invocation.
     const previous = this.requests.get(request.requestId);
     if (previous) {
       if (previous.signature !== signature) {
@@ -171,6 +173,7 @@ export class WebController {
     const operation: WebOperation = {
       id: randomUUID(),
       kind,
+      provider: request.provider ?? 'codex',
       requestId: request.requestId,
       status: 'running',
       ...(runId ? { runId } : {}),
@@ -207,9 +210,20 @@ export class WebController {
     const { operation, abort, ui } = active;
     try {
       abort.signal.throwIfAborted();
+      if (operation.kind === 'resume' && runId && !request.provider) {
+        const saved = await this.options.store.getRun(runId);
+        if (!saved.provider) throw new Error('Choose an agent for this legacy run.');
+        if (saved.provider === 'claude')
+          throw new Error('Select Claude and accept its file permissions again.');
+      }
+      const sandbox =
+        request.provider === 'claude'
+          ? this.options.claudeSandbox?.(request.acceptClaudePermissionBoundary === true)
+          : this.options.sandbox;
+      if (!sandbox) throw new Error('Independent Claude checks are unavailable.');
       if (operation.kind === 'doctor') {
         const checks = await withRunLock(this.options.store, () =>
-          checkCodexEnvironment(this.options.sandbox, abort.signal, this.options.hostExecutor),
+          checkEnvironmentReadiness(sandbox, abort.signal, this.options.hostExecutor),
         );
         abort.signal.throwIfAborted();
         operation.checks = checks.map(browserCheck);
@@ -219,9 +233,13 @@ export class WebController {
       const workflow = new Workflow({
         store: this.options.store,
         git: this.options.git,
-        sandbox: this.options.sandbox,
+        sandbox,
+        provider: request.provider,
+        checkEnvironment: checkEnvironment(request.provider),
+        handoff: 'handoff' in request ? request.handoff : undefined,
         agent: this.options.createAgent({
           model: request.model,
+          planModel: request.planModel,
           reasoningEffort: request.reasoningEffort,
           provider: request.provider,
           acceptClaudePermissionBoundary: request.acceptClaudePermissionBoundary,
@@ -242,7 +260,9 @@ export class WebController {
     } catch (error) {
       operation.status = 'failed';
       operation.error =
-        operation.kind === 'doctor' ? doctorError(error, abort.signal) : errorMessage(error);
+        operation.kind === 'doctor'
+          ? doctorError(error, abort.signal, request.provider)
+          : errorMessage(error);
     } finally {
       ui.close();
       if (this.active === active) this.active = undefined;
@@ -281,9 +301,13 @@ export class WebController {
   }
 }
 
-function doctorError(error: unknown, signal: AbortSignal): string {
+function doctorError(error: unknown, signal: AbortSignal, provider?: string): string {
   if (hasUncertainTermination(error))
     return 'Shutdown could not be verified. The run lock is retained. Follow the documented stale-lock recovery steps.';
+  if (provider === 'claude')
+    return signal.aborted
+      ? 'Claude check cancelled.'
+      : 'Claude check failed. Run agentgate doctor --provider claude.';
   if (signal.aborted) return 'Codex check cancelled.';
   return 'Could not complete the Codex check. Check the run lock and retry agentgate doctor in your terminal.';
 }
@@ -299,6 +323,7 @@ function errorMessage(error: unknown): string {
 function summarizeRun(run: Run): RunSummary {
   return {
     id: run.id,
+    provider: run.provider,
     repo: { name: run.repo.name, fullName: run.repo.fullName },
     issue: { number: run.issue.number, title: run.issue.title, url: run.issue.url },
     status: run.status,

@@ -15,6 +15,7 @@ test('CLI help describes workflow and metadata commands', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /agentgate run/);
   assert.match(result.stdout, /--model <id>/);
+  assert.match(result.stdout, /--plan-model <id>/);
   assert.match(result.stdout, /--reasoning-effort <effort>/);
   assert.match(result.stdout, /repeat them when resuming/);
   assert.match(result.stdout, /agentgate web/);
@@ -98,7 +99,16 @@ test('run and resume accept explicit model options without bypassing interactive
   for (const command of ['run', 'resume']) {
     const result = spawnSync(
       process.execPath,
-      ['src/cli/main.ts', command, '--model', 'gpt-6.1-sol', '--reasoning-effort', 'high'],
+      [
+        'src/cli/main.ts',
+        command,
+        '--model',
+        'gpt-6.1-sol',
+        '--plan-model',
+        'gpt-planner',
+        '--reasoning-effort',
+        'high',
+      ],
       { encoding: 'utf8' },
     );
     assert.equal(result.status, 1);
@@ -112,6 +122,19 @@ test('CLI rejects invalid or misplaced model options before initializing state',
   const home = join(directory, 'state-must-not-exist');
   const cases = [
     { args: ['run', '--model', 'bad model'], error: /lowercase model identifier/ },
+    { args: ['resume', '--plan-model', 'bad model'], error: /lowercase model identifier/ },
+    { args: ['doctor', '--plan-model', 'gpt-planner'], error: /only supported for run and resume/ },
+    {
+      args: [
+        'run',
+        '--provider',
+        'claude',
+        '--accept-claude-permission-boundary',
+        '--plan-model',
+        'gpt-planner',
+      ],
+      error: /planning model is only supported by the Codex provider/,
+    },
     { args: ['resume', '--reasoning-effort', 'unknown'], error: /reasoningEffort/ },
     { args: ['doctor', '--model', 'gpt-6.1-sol'], error: /only supported for run and resume/ },
   ];
