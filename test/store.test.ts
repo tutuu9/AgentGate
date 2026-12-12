@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  link,
   lstat,
   mkdtemp,
   mkdir,
@@ -135,6 +136,107 @@ test('events and saved text scrub nested credentials and raw reasoning but prese
     assert.ok(!(persisted + events).includes(secret));
   assert.ok(events.includes(value.baseCommit));
   assert.equal(events.trim().split('\n').length, 2);
+});
+
+test('history needs an existing run, tolerates missing events and rejects linked logs', async (t) => {
+  const { store, root, home } = await fixture(t);
+  const value = run(root);
+  await assert.rejects(store.getHistory(value.id), { code: 'ENOENT' });
+  await assert.rejects(store.getHistory('../outside'), /Invalid run identifier/);
+  await store.saveRun(value);
+  assert.deepEqual(await store.getHistory(value.id), {
+    events: [],
+    truncated: false,
+    incomplete: false,
+  });
+  const outside = join(root, 'outside');
+  await writeFile(outside, 'private');
+  await link(outside, join(home, 'events', `${value.id}.jsonl`));
+  await assert.rejects(store.getHistory(value.id), /links or special files/);
+});
+
+test('history returns only validated transitions in append order after restart', async (t) => {
+  const { store, root, home } = await fixture(t);
+  const value = run(root);
+  await store.saveRun(value);
+  const first = { at: '2026-03-01T04:05:06.007Z', status: 'checking' };
+  const second = { at: '2026-03-01T04:05:05.001Z', status: 'blocked' };
+  const path = join(home, 'events', `${value.id}.jsonl`);
+  const content = [
+    JSON.stringify({ ...first, message: 'private error', rawReasoning: 'private text' }),
+    'malformed',
+    JSON.stringify({ ...first, status: 'unknown' }),
+    JSON.stringify({ ...first, at: 'invalid' }),
+    JSON.stringify(second),
+    JSON.stringify(first),
+    JSON.stringify({ ...first, status: 'completed' }),
+  ].join('\n');
+  await writeFile(path, content);
+  const reopened = new FileRunStore(home);
+  assert.deepEqual(await reopened.getHistory(value.id), {
+    events: [first, second, first],
+    truncated: false,
+    incomplete: true,
+  });
+  assert.equal(await readFile(path, 'utf8'), content);
+  assert.deepEqual(await store.getRun(value.id), value);
+});
+
+test('history bounds both file reads and returned records', async (t) => {
+  const { store, root, home } = await fixture(t);
+  const value = run(root);
+  await store.saveRun(value);
+  const path = join(home, 'events', `${value.id}.jsonl`);
+  const entry = { at: new Date().toISOString(), status: 'planning' };
+  const line = JSON.stringify(entry) + '\n';
+  await writeFile(path, JSON.stringify({ ...entry, message: 'x'.repeat(300_000) }) + '\n' + line);
+  assert.deepEqual(await store.getHistory(value.id), {
+    events: [entry],
+    truncated: true,
+    incomplete: false,
+  });
+  await writeFile(
+    path,
+    line.repeat(100) + JSON.stringify({ ...entry, status: 'cancelled' }) + '\n',
+  );
+  const history = await store.getHistory(value.id);
+  assert.equal(history.events.length, 100);
+  assert.equal(history.events.at(-1)?.status, 'cancelled');
+  assert.equal(history.truncated, true);
+  assert.equal(history.incomplete, false);
+});
+
+test('history CLI reads a locked run as text and JSON without exposing stored messages', async (t) => {
+  const { store, root, home } = await fixture(t);
+  const value = run(root);
+  await store.saveRun(value);
+  const event = { at: new Date().toISOString(), status: 'checking' };
+  await store.appendEvent(value.id, { ...event, message: 'private output' });
+  await store.appendEvent(value.id, { type: 'other' });
+  const release = await store.acquireLock();
+  try {
+    const history = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['src/cli/main.ts', 'history', value.id, '--home', home, ...args],
+        { encoding: 'utf8' },
+      );
+    const text = history();
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, /Incomplete history/);
+    assert.ok(text.stdout.includes(`${event.at}  checking`));
+    assert.doesNotMatch(text.stdout, /private output/);
+    const json = history('--json');
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), {
+      events: [event],
+      incomplete: true,
+      truncated: false,
+    });
+    await assert.rejects(store.acquireLock(), /holds the run lock/);
+  } finally {
+    await release();
+  }
 });
 
 test('replacing saved state is atomic and leaves no temporary files', async (t) => {
