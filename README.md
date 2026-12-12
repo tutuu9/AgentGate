@@ -25,8 +25,8 @@ _The [local web interface](#use-the-local-web-interface) waiting for publication
 2. Select an Issue belonging to that repository.
 3. Review the plan, base commit, allowed paths, and checks; approve it or ask for a revision.
 4. Prepare dependencies yourself in the separate Git worktree.
-5. Let Codex implement the plan, then run the approved checks offline.
-6. Review the result with a separate read-only Codex invocation. A failed check or blocking review permits one repair attempt within the same scope.
+5. Let the selected agent implement the plan, then run the approved checks offline.
+6. Review the result with a separate read-only agent invocation. A failed check or blocking review permits one repair attempt within the same scope.
 7. Inspect the diff, check output, review, branch, and exact candidate commit; separately approve push and draft PR creation.
 8. Decide yourself whether to mark the PR ready, merge, or deploy.
 
@@ -42,9 +42,9 @@ Windows uses explicit MXC isolation with networking disabled. The earlier legacy
 
 - Node.js **24** and npm; Git; GitHub CLI (`gh`) authenticated to your own GitHub account.
 - A local repository with an `origin` on `github.com` and permission to push a branch and create a PR. Public and private repositories are supported by the workflow; GitHub account and organization policies still apply.
-- **Codex CLI 0.166.0 on Windows or 0.154.0 on Linux**, with ChatGPT authentication in a separate AgentGate profile. Other versions fail the compatibility check until explicitly validated.
+- For Codex, **Codex CLI 0.166.0 on Windows or 0.154.0 on Linux**, with ChatGPT authentication in a separate AgentGate profile. Other versions fail the compatibility check until explicitly validated.
 - Native Windows with Microsoft Execution Containers (MXC), or the supported Linux environment below. Windows selects MXC explicitly and blocks execution if the device or managed policy cannot support it; there is no legacy fallback. See [MXC compatibility](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility).
-- Optional: **Claude Code CLI 2.1.287** on Windows or Linux for `--provider claude`, signed in with your Claude subscription in a separate AgentGate profile. This provider runs without OS-level isolation for its file tools; see [Use the Claude Code provider](#use-the-claude-code-provider).
+- For independent Claude workflows, **Claude Code CLI 2.1.287** on supported Windows with Node.js 24.21+ (24.x) for `--provider claude`, signed in with your Claude subscription in a separate AgentGate profile. This provider runs without OS-level isolation for its file tools; see [Use the Claude Code provider](#use-the-claude-code-provider).
 - Dependencies and check tools that can run offline. The preview targets Node.js/TypeScript repositories and one active run per AgentGate state directory.
 
 Linux execution needs distribution-provided `bubblewrap` and permission to create sandbox namespaces. On Ubuntu 24.04, a missing distro `bwrap-userns-restrict` AppArmor profile can prevent startup; see the [official Linux sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites). Recorded native runs used the packaged profile, preserved the system-wide AppArmor setting, and ran Codex as the ordinary runner user. Every live doctor check and separate ChatGPT authentication remain mandatory.
@@ -178,7 +178,7 @@ agentgate run https://github.com/YOUR-OWNER/YOUR-REPO/issues/123 --repo example 
 agentgate resume RUN-ID --model gpt-6.1-sol --reasoning-effort high
 ```
 
-These options apply to the current invocation; repeat them on `resume`. AgentGate ignores the Codex user configuration during agent execution, so configure the selection through these flags. Omitting the flags leaves model selection to the pinned CLI's defaults. The selected model must be available to the authenticated account; AgentGate does not retry with a different model or API billing if it is unavailable.
+Codex also accepts `--plan-model <id>` for planning and plan revisions. Execution and review use `--model`. These options apply to the current invocation; repeat them on `resume`. AgentGate ignores the Codex user configuration during agent execution, so configure the selection through these flags. Omitting the flags leaves model selection to the pinned CLI's defaults. The selected model must be available to the authenticated account; AgentGate does not retry with a different model or API billing if it is unavailable.
 
 After plan approval, the CLI shows the worktree and pauses for dependency preparation. Review dependency scripts before running an installer there, then confirm that the approved checks work offline. AgentGate does not install packages automatically or supply production secrets. Changes outside the approved path scope block progress rather than silently expanding the plan.
 
@@ -186,7 +186,11 @@ On Windows, agent and check Node processes receive fixed `--preserve-symlinks --
 
 ## Use the Claude Code provider
 
-Codex is the default provider. You can instead select the Claude Code CLI explicitly for planning, implementation, and review. Mandatory checks still run in the verified Codex sandbox, so the Codex requirements above still apply.
+Codex is the default provider. You can instead select the Claude Code CLI explicitly for planning, implementation, and review. In this source checkout, Claude uses Microsoft MXC directly on Windows. You can run without Codex, a ChatGPT login or Docker. The published beta predates this change.
+
+Use Node.js 24.21 or later in the 24.x line and include optional dependencies when installing. AgentGate uses `@microsoft/mxc-sdk@1.2.0` and requires native ProcessContainer support. Microsoft collects [required MXC diagnostics](https://github.com/microsoft/mxc/blob/v1.2.0/docs/telemetry.md). Mandatory commands run offline. If the SDK, native probes or Claude subscription checks are unavailable, execution stops.
+
+On Linux, Claude diagnostics can exercise disposable bubblewrap probes. Independent execution remains blocked pending native acceptance in [#48](https://github.com/tutuu9/AgentGate/issues/48). Codex keeps its existing Linux requirements.
 
 **Boundary.** Claude Code has no operating-system sandbox for its file tools. Its own sandbox is unavailable on native Windows and covers only shell commands on Linux. AgentGate therefore removes every command-running and web tool and keeps Claude in the worktree through Claude Code's permission rules (`--restricted`, `dontAsk`, no prompts). This is weaker than the Codex boundary: it relies on Claude Code enforcing its own rules. You must accept it explicitly for every `run` and `resume`; there is no persistent setting. See [ADR 009](docs/decisions.md#adr-009-claude-code-provider-behind-an-accepted-permission-boundary).
 
@@ -211,7 +215,7 @@ agentgate run https://github.com/YOUR-OWNER/YOUR-REPO/issues/123 --repo example 
 agentgate resume RUN-ID --provider claude --accept-claude-permission-boundary --model sonnet --reasoning-effort high
 ```
 
-Doctor reports `claude-permission-boundary` as `BLOCKED` until you accept it, and requires Claude Code exactly `2.1.287`. Provider selection applies only to the current invocation, like model options; a resume without `--provider` uses Codex. The browser form offers the same provider choice and acceptance checkbox.
+Doctor reports `claude-permission-boundary` as `BLOCKED` until you accept it, and requires Claude Code exactly `2.1.287`. Resume defaults to the saved provider. Select a different provider with `--provider` and confirm the handoff. In the workspace, stop active work, wait for shutdown, then select **Switch agent**. A legacy run requires an explicit selection. The target receives the issue, worktree, plan, diff and repair context. AgentGate keeps the branch and active-time budget, repeats checks and review, and requests a fresh decision for the exact commit. No provider switch happens automatically.
 
 ## Use the local web interface
 
@@ -227,7 +231,7 @@ Open the private link printed in the terminal. The server binds only to `127.0.0
 
 The browser lists registered repositories and saved runs. Start an issue by URL, optionally select the provider, model and reasoning effort, and review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
 
-Select **Check Codex environment** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Selecting Claude hides the Codex button and report.
+Select **Check Codex** or **Check Claude Code** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Each agent has its own settings and diagnostic report. Selecting a saved run opens its current stage, log, approvals and available actions.
 
 The interface polls saved state without changing the Git index. During active work, a diff is available once the workflow presents it for publication approval. For an inactive run, **Inspect diff** takes the same exclusive lock used by the CLI. Another active controller or an uncertain shutdown blocks that inspection instead of modifying a live index.
 
@@ -260,7 +264,7 @@ Exit code `2` reports blocked doctor checks or a saved failed/blocked/cancelled 
 
 ## Boundaries and limitations
 
-Git worktrees separate changes; they are not a security sandbox. Codex agent and all check subprocesses use the native Codex permission boundary. The optional Claude Code provider instead relies on Claude Code's own permission rules after your explicit acceptance. GitHub credentials remain in the controller, and agents do not receive controller credential environment variables. Live verification is still required for each supported environment; see [security](SECURITY.md).
+Git worktrees separate changes; they are not a security sandbox. Codex runs use the native Codex permission boundary. Independent Claude runs use direct MXC for checks. The optional Claude Code provider instead relies on Claude Code's own permission rules after your explicit acceptance. GitHub credentials remain in the controller, and agents do not receive controller credential environment variables. Live verification is still required for each supported environment; see [security](SECURITY.md).
 
 The controller records validated structured results and redacted diagnostics rather than raw model reasoning. Redaction is a best-effort safeguard, not proof that arbitrary output contains no secrets. Keep authentication caches, production credentials, and unrelated private files out of the worktree. Local state can contain private Issue text and code-related reports.
 

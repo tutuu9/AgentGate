@@ -135,7 +135,11 @@ Each stage runs `claude -p` with the worktree as its working directory and the t
 
 The runner accepts only a `result` envelope with `subtype: success`, `is_error: false` and a `structured_output` that satisfies the stage's Zod schema. It discards the raw envelope and transcript text. A private scratch directory under `runtime/` provides temporary files and is retained only after uncertain process termination.
 
-This boundary is enforced by Claude Code itself, not by the operating system, so the Codex doctor's filesystem and network observations do not apply to it. The model process needs its normal Anthropic connection. Process shutdown uses the controller's process-tree termination rather than Linux cgroup supervision. Mandatory checks still run only in the verified Codex sandbox, so Codex prerequisites stay required.
+This boundary is enforced by Claude Code itself, not by the operating system, so the Codex doctor's filesystem and network observations do not apply to it. The model process needs its normal Anthropic connection. Process shutdown uses the controller's process-tree termination rather than Linux cgroup supervision. On Windows the controller selects direct Microsoft MXC for Claude checks. Shared live probes verify read and write policies, fake credential isolation, loopback and external TCP denial. Claude diagnostics also verify Node and npm streams, timeout and child shutdown. The controller does not invoke Codex for this path.
+
+### Resuming and switching
+
+CLI and web record the provider and check environment on each new run. Resume under the execution lock verifies the previous provider, target and saved update time against the explicit handoff. A failed target preflight preserves the previous provider. On a switch or environment change, reconcile any pending publication, retain a summary of previous results in history and invalidate check, review and publication decisions. Preserve a matching candidate only after verifying its tree and HEAD. Never reuse consent to Claude file permissions.
 
 ## Linux process supervision
 
