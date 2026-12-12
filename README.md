@@ -241,11 +241,16 @@ The link contains a fresh per-server access token in its URL fragment. The page 
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `agentgate status`                 | List saved runs.                                                                                           |
 | `agentgate status <run-id> --json` | Read a saved run.                                                                                          |
+| `agentgate history <run-id>`       | Show recent status changes in recorded order. Add `--json` for structured output.                          |
 | `agentgate inspect <run-id>`       | Show saved details and the current diff when available.                                                    |
 | `agentgate resume <run-id>`        | Revalidate prerequisites and continue from its saved checkpoint.                                           |
 | `agentgate cleanup <run-id>`       | Confirm cleanup of a completed published run's worktree and local reports; preserve the Git branch and PR. |
 
 Ctrl+C cancels active work. Failed, cancelled, blocked, or crash-interrupted work is preserved. A crash may leave an in-progress status; it is not evidence of completion. Resume rechecks the stored repository/check configuration and source snapshot. Changed files invalidate their previous checks, review, and publication approval. A changed check configuration requires renewed plan approval. Changed repository identity or base branch requires a new run.
+
+To see where work stopped or a check ran again, open **Run timeline** on the selected run or use `agentgate history <run-id>`. Choose **Refresh timeline** for a fresh snapshot. Both views work during an active run and after a restart. They show UTC times and statuses only. Use `status` for the current saved state.
+
+History covers up to 100 records from the last 256 KiB of the event log. In JSON, `events` contains the validated `at` and `status` pairs. `truncated` flags omitted earlier data and `incomplete` flags malformed or unfinished records in the window. An existing run without a log returns an empty list. A crash can interrupt logging, so the timeline cannot establish that a step succeeded or that a user gave approval.
 
 A crashed controller can leave its run lock while an orphan worker is still active. AgentGate does not reclaim that lock merely because its PID is gone. Verify that the entire worker/check process tree has stopped, or restart the machine; back up the state and remove only the exact stale `run.lock` after confirming no AgentGate process remains. Keep every run record and worktree. See [recovery details](docs/architecture.md#state-and-recovery).
 

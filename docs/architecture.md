@@ -76,6 +76,8 @@ Run state has a schema version; unsupported or malformed state is rejected rathe
 
 Reads and writes through one store instance are serialized per JSON file so browser polling cannot hold a Windows handle across replacement. A transient Windows rename denial from another reader is retried for a bounded interval, revalidating the destination boundary each time. Other failures remain errors, and the temporary file is removed on an ordinary failed write.
 
+The CLI history command and authenticated `GET /api/runs/:id/history` first validate the saved run. They read the tail of its append-only log through a verified file handle, using a fixed end offset and one extra byte to detect a partial first record. Only newline-terminated records with a known status and a UTC transition time are displayed. Opening the timeline requests a snapshot without taking the execution lease or calling Git. Neither approvals nor resume checkpoints are derived from events.
+
 A lock belongs to a PID and random nonce. It is released after a graceful controller exit. Neither live/reused nor dead PIDs authorize automatic lock reclamation: an abruptly terminated controller may leave a worker or check running. A malformed lock also blocks execution.
 
 If process-tree shutdown cannot be verified, the controller retains the lock, sandbox session, and probe fixtures even when it can report the failure normally. Doctor and other controller operations use the same lease. This requires the same explicit recovery as a stale lock. The first Ctrl+C requests cancellation through the shared controller signal, including while the terminal is between prompts.
