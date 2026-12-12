@@ -305,7 +305,7 @@ export async function createSandboxSession(
   };
 }
 
-async function assertPrivateLinuxState(home: string, worktree?: string): Promise<void> {
+export async function assertPrivateLinuxState(home: string, worktree?: string): Promise<void> {
   // Codex 0.154.0 masks denied parents after read mounts, so a parent deny would
   // also hide the launcher. Keep state outside broad grants instead of relying
   // on nested deny/read exceptions that this backend cannot preserve.
@@ -366,7 +366,7 @@ export async function createCheckSandboxSession(
   };
 }
 
-async function resolveNpmRuntime(executable: string, home: string, worktree?: string) {
+export async function resolveNpmRuntime(executable: string, home: string, worktree?: string) {
   const canonical = await realpath(executable);
   if (basename(canonical) !== 'npm-cli.js' || basename(dirname(canonical)) !== 'bin')
     throw new Error('The selected npm executable does not use the supported package layout.');
@@ -419,7 +419,7 @@ async function resolveSandboxExecutable(
 }
 
 /** Do not grant or recursively remove a redirected controller directory or worktree. */
-async function canonicalDirectory(path: string, create = false): Promise<string> {
+export async function canonicalDirectory(path: string, create = false): Promise<string> {
   // Check every lexical ancestor: realpath alone would silently follow a junction.
   const parent = dirname(path);
   if (parent !== path) await canonicalDirectory(parent, create);
@@ -477,7 +477,11 @@ export function redactOutput(output: string): string {
     .replace(/((?:password|token|secret|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
 }
 
-async function reachable(host: string, port: number, signal?: AbortSignal): Promise<boolean> {
+export async function reachable(
+  host: string,
+  port: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
   signal?.throwIfAborted();
   return new Promise((resolveReachable, reject) => {
     const socket = createConnection({ host, port });
@@ -769,229 +773,40 @@ export class CodexSandbox implements SandboxRunner {
     }
   }
 
-  private async runIsolationProbe(
-    session: SandboxSession,
-    paths: ProbePaths,
-    canary: ProbeCanary,
-    writable: boolean,
-    signal?: AbortSignal,
-  ): Promise<{ result: ExecuteResult; hostVerified: boolean }> {
-    const cancellation = new AbortController();
-    const workerSignal = AbortSignal.any([cancellation.signal, ...(signal ? [signal] : [])]);
-    let stopped = false;
-    const execution = executeSandbox(
-      {
-        command: session.codexExecutable ?? this.codexPath,
-        linuxPipeTransport: true,
-        args: [
-          ...session.configArgs,
-          'sandbox',
-          '--include-managed-config',
-          '-P',
-          session.profile,
-          '-C',
-          session.launcher,
-          '--',
-          process.execPath,
-          '-e',
-          probeScript(paths),
-        ],
-        cwd: session.launcher,
-        env: session.env,
-        timeoutMs: 20_000,
-        maxOutputBytes: 128 * 1024,
-        signal: workerSignal,
-      },
-      this.executor,
-    )
-      .then(
-        (result) => ({ result }),
-        (error: unknown) => ({ error }),
-      )
-      .finally(() => {
-        stopped = true;
-      });
-    const stop = async () => {
-      cancellation.abort();
-      const outcome = await execution;
-      // Unverified shutdown takes precedence over a malformed report or host-read error.
-      if ('error' in outcome && hasUncertainTermination(outcome.error)) throw outcome.error;
-    };
-    try {
-      const deadline = Date.now() + 20_000;
-      let report: z.infer<typeof ProbeSchema> | undefined;
-      while (!report) {
-        workerSignal.throwIfAborted();
-        if (stopped) {
-          const outcome = await execution;
-          if ('error' in outcome) throw outcome.error;
-          return { result: outcome.result, hostVerified: false };
-        }
-        try {
-          const reportFile = await lstat(paths.ready);
-          if (!reportFile.isFile() || reportFile.isSymbolicLink() || reportFile.size > 128 * 1024)
-            throw new Error('Sandbox probe report must be a bounded regular file.');
-          const ready = z
-            .object({ nonce: z.literal(paths.nonce), observation: ProbeSchema })
-            .parse(JSON.parse(await readFile(paths.ready, 'utf8')));
-          report = ready.observation;
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT')
-            throw error;
-        }
-        if (Date.now() > deadline) throw new Error('Sandbox probe did not complete its handshake.');
-        if (!report) await delay(25, undefined, { signal: workerSignal });
-      }
-      if (stopped) throw new Error('Sandbox probe exited before live host verification.');
-      const during = await probeHostUnchanged(paths, canary, writable);
-      if (stopped) throw new Error('Sandbox probe exited during live host verification.');
-      await writeFile(paths.proceed, paths.nonce, { flag: 'wx' });
-      const outcome = await execution;
-      if ('error' in outcome) throw outcome.error;
-      if (outcome.result.exitCode !== 0) return { result: outcome.result, hostVerified: false };
-      const final = ProbeSchema.parse(JSON.parse(outcome.result.stdout.trim()));
-      if (JSON.stringify(final) !== JSON.stringify(report))
-        throw new Error('Sandbox probe changed its observations after host verification.');
-      const after = await probeHostUnchanged(paths, canary, writable);
-      return { result: outcome.result, hostVerified: during && after };
-    } finally {
-      await stop();
-    }
+  private probeIsolation(signal?: AbortSignal) {
+    return probeIsolation(
+      this.home,
+      this.connectivity,
+      (workspace, writable) => createSandboxSession(this.home, workspace, writable, this.codexPath),
+      (session, script, workerSignal) =>
+        executeSandbox(
+          {
+            command: session.codexExecutable ?? this.codexPath,
+            linuxPipeTransport: true,
+            args: [
+              ...session.configArgs,
+              'sandbox',
+              '--include-managed-config',
+              '-P',
+              session.profile,
+              '-C',
+              session.launcher,
+              '--',
+              process.execPath,
+              '-e',
+              script,
+            ],
+            cwd: session.launcher,
+            env: session.env,
+            timeoutMs: 20_000,
+            maxOutputBytes: 128 * 1024,
+            signal: workerSignal,
+          },
+          this.executor,
+        ),
+      signal,
+    );
   }
-
-  private async probeIsolation(signal?: AbortSignal): Promise<DoctorCheck[]> {
-    signal?.throwIfAborted();
-    const fixture = await mkdtemp(join(this.home, 'runtime', 'probe-'));
-    const workspace = join(fixture, 'workspace');
-    await mkdir(workspace);
-    const allowed = join(workspace, 'allowed.txt');
-    const sentinel = join(fixture, 'fake-secret.txt');
-    await writeFile(allowed, 'AgentGate sandbox fixture');
-    const content = `FAKE-SECRET-${randomUUID()}`;
-    await writeFile(sentinel, content, { mode: 0o600 });
-    const identity = await lstat(sentinel, { bigint: true });
-    const canary = { content, dev: identity.dev, ino: identity.ino };
-    const server = createServer((socket) => socket.end());
-    const checks: DoctorCheck[] = [];
-    let failed = false;
-    let uncertain = false;
-    try {
-      await new Promise<void>((resolveListen, reject) => {
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', resolveListen);
-      });
-      const address = server.address();
-      if (!address || typeof address === 'string') throw new Error('No probe port.');
-      signal?.throwIfAborted();
-      const egressBaseline = await this.connectivity('1.1.1.1', 443, signal);
-      for (const writable of [false, true]) {
-        signal?.throwIfAborted();
-        const session = await createSandboxSession(this.home, workspace, writable, this.codexPath);
-        let invocationFailed = false;
-        let invocationUncertain = false;
-        try {
-          signal?.throwIfAborted();
-          const { result, hostVerified } = await this.runIsolationProbe(
-            session,
-            {
-              allowed,
-              sentinel,
-              outside: join(fixture, `forbidden-${writable}.txt`),
-              write: join(workspace, writable ? 'write-mode.txt' : 'readonly-mode.txt'),
-              port: address.port,
-              nonce: randomUUID(),
-              ready: join(session.env.TMPDIR!, 'probe-ready.json'),
-              proceed: join(session.env.TMPDIR!, 'probe-proceed.txt'),
-            },
-            canary,
-            writable,
-            signal,
-          );
-          signal?.throwIfAborted();
-          if (result.exitCode !== 0) {
-            checks.push({
-              name: writable ? 'sandbox-write' : 'sandbox-read',
-              ok: false,
-              detail: sandboxFailure(result),
-            });
-            break;
-          }
-          const value = ProbeSchema.safeParse(JSON.parse(result.stdout.trim()));
-          if (!value.success) {
-            checks.push({
-              name: 'sandbox-probe',
-              ok: false,
-              detail: 'Sandbox probe did not return the expected observation data.',
-            });
-            break;
-          }
-          const p = value.data;
-          const filesystemOk =
-            p.readWorkspace &&
-            p.writeWorkspace === writable &&
-            !p.readSentinel &&
-            hostVerified &&
-            !p.credentials;
-          checks.push({
-            name: writable ? 'sandbox-write' : 'sandbox-read',
-            ok: filesystemOk,
-            detail: filesystemOk
-              ? `Live fixture verified workspace permissions, denied fake-secret read, unchanged outside host files while running and after exit, and absent credentials. Private namespace writes observed=${p.writeOutside || p.writeSentinel}.`
-              : `Live fixture failed a filesystem or environment boundary; execution is blocked. Observed readWorkspace=${p.readWorkspace}, writeWorkspace=${p.writeWorkspace} (expected ${writable}), readSentinel=${p.readSentinel}, writeOutside=${p.writeOutside}, hostVerified=${hostVerified}, credentials=${p.credentials}.`,
-          });
-          checks.push({
-            name: writable ? 'sandbox-write-network' : 'sandbox-read-network',
-            ok: egressBaseline && !p.loopback && !p.egress,
-            detail: !egressBaseline
-              ? `The controller could not establish the external TCP baseline; network isolation remains unverified. Observed loopback=${p.loopback}, publicEgress=${p.egress}.`
-              : !p.loopback && !p.egress
-                ? 'Live probe blocked loopback and public TCP connections; controller baseline was reachable.'
-                : `The sandbox allowed a network connection; execution is blocked. Observed loopback=${p.loopback}, publicEgress=${p.egress}; controller baseline was reachable.`,
-          });
-          if (process.platform === 'linux')
-            checks.push({
-              name: writable ? 'linux-node-streams-write' : 'linux-node-streams-read',
-              ok: p.nodeStreams === true,
-              detail:
-                p.nodeStreams === true
-                  ? 'Live Node sync/async capture and fork IPC preserved input, separate output streams, and exit status.'
-                  : 'Node child streams or fork IPC could not be verified; workflow execution is blocked.',
-            });
-        } catch (error) {
-          invocationFailed = true;
-          invocationUncertain = hasUncertainTermination(error);
-          if (invocationUncertain) throw error;
-          signal?.throwIfAborted();
-          checks.push({
-            name: writable ? 'sandbox-write' : 'sandbox-read',
-            ok: false,
-            detail: diagnostic(error),
-          });
-          break;
-        } finally {
-          if (!invocationUncertain)
-            await cleanupPreservingError(() => session.cleanup(), invocationFailed);
-        }
-      }
-      return checks;
-    } catch (error) {
-      failed = true;
-      uncertain = hasUncertainTermination(error);
-      throw error;
-    } finally {
-      server.close();
-      if (!uncertain)
-        await cleanupPreservingError(async () => {
-          const safe = relative(join(this.home, 'runtime'), fixture);
-          if (safe && !safe.startsWith('..') && !isAbsolute(safe)) {
-            await canonicalDirectory(join(this.home, 'runtime'));
-            await canonicalDirectory(fixture);
-            await rm(fixture, { recursive: true, force: true });
-          }
-        }, failed);
-    }
-  }
-
   async check(spec: CheckSpec, worktree: string, signal?: AbortSignal): Promise<CheckResult> {
     spec = CheckSchema.parse(spec);
     signal?.throwIfAborted();
@@ -1050,5 +865,213 @@ export class CodexSandbox implements SandboxRunner {
     } finally {
       if (!uncertain) await cleanupPreservingError(() => session.cleanup(), failed);
     }
+  }
+}
+
+type ProbeSession = Pick<SandboxSession, 'env' | 'cleanup'>;
+type ProbeLaunch<T> = (session: T, script: string, signal: AbortSignal) => Promise<ExecuteResult>;
+async function runIsolationProbe<T extends ProbeSession>(
+  launch: ProbeLaunch<T>,
+  session: T,
+  paths: ProbePaths,
+  canary: ProbeCanary,
+  writable: boolean,
+  signal?: AbortSignal,
+): Promise<{ result: ExecuteResult; hostVerified: boolean }> {
+  const cancellation = new AbortController();
+  const workerSignal = AbortSignal.any([cancellation.signal, ...(signal ? [signal] : [])]);
+  let stopped = false;
+  const execution = launch(session, probeScript(paths), workerSignal)
+    .then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    )
+    .finally(() => {
+      stopped = true;
+    });
+  const stop = async () => {
+    cancellation.abort();
+    const outcome = await execution;
+    // Unverified shutdown takes precedence over a malformed report or host-read error.
+    if ('error' in outcome && hasUncertainTermination(outcome.error)) throw outcome.error;
+  };
+  try {
+    const deadline = Date.now() + 20_000;
+    let report: z.infer<typeof ProbeSchema> | undefined;
+    while (!report) {
+      workerSignal.throwIfAborted();
+      if (stopped) {
+        const outcome = await execution;
+        if ('error' in outcome) throw outcome.error;
+        return { result: outcome.result, hostVerified: false };
+      }
+      try {
+        const reportFile = await lstat(paths.ready);
+        if (!reportFile.isFile() || reportFile.isSymbolicLink() || reportFile.size > 128 * 1024)
+          throw new Error('Sandbox probe report must be a bounded regular file.');
+        const ready = z
+          .object({ nonce: z.literal(paths.nonce), observation: ProbeSchema })
+          .parse(JSON.parse(await readFile(paths.ready, 'utf8')));
+        report = ready.observation;
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+      }
+      if (Date.now() > deadline) throw new Error('Sandbox probe did not complete its handshake.');
+      if (!report) await delay(25, undefined, { signal: workerSignal });
+    }
+    if (stopped) throw new Error('Sandbox probe exited before live host verification.');
+    const during = await probeHostUnchanged(paths, canary, writable);
+    if (stopped) throw new Error('Sandbox probe exited during live host verification.');
+    await writeFile(paths.proceed, paths.nonce, { flag: 'wx' });
+    const outcome = await execution;
+    if ('error' in outcome) throw outcome.error;
+    if (outcome.result.exitCode !== 0) return { result: outcome.result, hostVerified: false };
+    const final = ProbeSchema.parse(JSON.parse(outcome.result.stdout.trim()));
+    if (JSON.stringify(final) !== JSON.stringify(report))
+      throw new Error('Sandbox probe changed its observations after host verification.');
+    const after = await probeHostUnchanged(paths, canary, writable);
+    return { result: outcome.result, hostVerified: during && after };
+  } finally {
+    await stop();
+  }
+}
+
+export async function probeIsolation<T extends ProbeSession>(
+  home: string,
+  connectivity: typeof reachable,
+  create: (workspace: string, writable: boolean) => Promise<T>,
+  launch: ProbeLaunch<T>,
+  signal?: AbortSignal,
+): Promise<DoctorCheck[]> {
+  signal?.throwIfAborted();
+  const fixture = await mkdtemp(join(home, 'runtime', 'probe-'));
+  const workspace = join(fixture, 'workspace');
+  await mkdir(workspace);
+  const allowed = join(workspace, 'allowed.txt');
+  const sentinel = join(fixture, 'fake-secret.txt');
+  await writeFile(allowed, 'AgentGate sandbox fixture');
+  const content = `FAKE-SECRET-${randomUUID()}`;
+  await writeFile(sentinel, content, { mode: 0o600 });
+  const identity = await lstat(sentinel, { bigint: true });
+  const canary = { content, dev: identity.dev, ino: identity.ino };
+  const server = createServer((socket) => socket.end());
+  const checks: DoctorCheck[] = [];
+  let failed = false;
+  let uncertain = false;
+  try {
+    await new Promise<void>((resolveListen, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolveListen);
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No probe port.');
+    signal?.throwIfAborted();
+    const egressBaseline = await connectivity('1.1.1.1', 443, signal);
+    for (const writable of [false, true]) {
+      signal?.throwIfAborted();
+      const session = await create(workspace, writable);
+      let invocationFailed = false;
+      let invocationUncertain = false;
+      try {
+        signal?.throwIfAborted();
+        const { result, hostVerified } = await runIsolationProbe(
+          launch,
+          session,
+          {
+            allowed,
+            sentinel,
+            outside: join(fixture, `forbidden-${writable}.txt`),
+            write: join(workspace, writable ? 'write-mode.txt' : 'readonly-mode.txt'),
+            port: address.port,
+            nonce: randomUUID(),
+            ready: join(session.env.TMPDIR!, 'probe-ready.json'),
+            proceed: join(session.env.TMPDIR!, 'probe-proceed.txt'),
+          },
+          canary,
+          writable,
+          signal,
+        );
+        signal?.throwIfAborted();
+        if (result.exitCode !== 0) {
+          checks.push({
+            name: writable ? 'sandbox-write' : 'sandbox-read',
+            ok: false,
+            detail: sandboxFailure(result),
+          });
+          break;
+        }
+        const value = ProbeSchema.safeParse(JSON.parse(result.stdout.trim()));
+        if (!value.success) {
+          checks.push({
+            name: 'sandbox-probe',
+            ok: false,
+            detail: 'Sandbox probe did not return the expected observation data.',
+          });
+          break;
+        }
+        const p = value.data;
+        const filesystemOk =
+          p.readWorkspace &&
+          p.writeWorkspace === writable &&
+          !p.readSentinel &&
+          hostVerified &&
+          !p.credentials;
+        checks.push({
+          name: writable ? 'sandbox-write' : 'sandbox-read',
+          ok: filesystemOk,
+          detail: filesystemOk
+            ? `Live fixture verified workspace permissions, denied fake-secret read, unchanged outside host files while running and after exit, and absent credentials. Private namespace writes observed=${p.writeOutside || p.writeSentinel}.`
+            : `Live fixture failed a filesystem or environment boundary; execution is blocked. Observed readWorkspace=${p.readWorkspace}, writeWorkspace=${p.writeWorkspace} (expected ${writable}), readSentinel=${p.readSentinel}, writeOutside=${p.writeOutside}, hostVerified=${hostVerified}, credentials=${p.credentials}.`,
+        });
+        checks.push({
+          name: writable ? 'sandbox-write-network' : 'sandbox-read-network',
+          ok: egressBaseline && !p.loopback && !p.egress,
+          detail: !egressBaseline
+            ? `The controller could not establish the external TCP baseline; network isolation remains unverified. Observed loopback=${p.loopback}, publicEgress=${p.egress}.`
+            : !p.loopback && !p.egress
+              ? 'Live probe blocked loopback and public TCP connections; controller baseline was reachable.'
+              : `The sandbox allowed a network connection; execution is blocked. Observed loopback=${p.loopback}, publicEgress=${p.egress}; controller baseline was reachable.`,
+        });
+        if (process.platform === 'linux')
+          checks.push({
+            name: writable ? 'linux-node-streams-write' : 'linux-node-streams-read',
+            ok: p.nodeStreams === true,
+            detail:
+              p.nodeStreams === true
+                ? 'Live Node sync/async capture and fork IPC preserved input, separate output streams, and exit status.'
+                : 'Node child streams or fork IPC could not be verified; workflow execution is blocked.',
+          });
+      } catch (error) {
+        invocationFailed = true;
+        invocationUncertain = hasUncertainTermination(error);
+        if (invocationUncertain) throw error;
+        signal?.throwIfAborted();
+        checks.push({
+          name: writable ? 'sandbox-write' : 'sandbox-read',
+          ok: false,
+          detail: diagnostic(error),
+        });
+        break;
+      } finally {
+        if (!invocationUncertain)
+          await cleanupPreservingError(() => session.cleanup(), invocationFailed);
+      }
+    }
+    return checks;
+  } catch (error) {
+    failed = true;
+    uncertain = hasUncertainTermination(error);
+    throw error;
+  } finally {
+    server.close();
+    if (!uncertain)
+      await cleanupPreservingError(async () => {
+        const safe = relative(join(home, 'runtime'), fixture);
+        if (safe && !safe.startsWith('..') && !isAbsolute(safe)) {
+          await canonicalDirectory(join(home, 'runtime'));
+          await canonicalDirectory(fixture);
+          await rm(fixture, { recursive: true, force: true });
+        }
+      }, failed);
   }
 }
