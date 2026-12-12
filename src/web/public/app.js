@@ -118,17 +118,10 @@ function setConnection(ok) {
 
 function applyAvailability() {
   const unavailable = !connected || actionBusy;
-  // While a workflow runs the form is unusable anyway; keep the pending decision in focus.
-  const checking =
-    state?.operation?.kind === 'doctor' &&
-    ['running', 'cancelling'].includes(state.operation.status);
-  const collapsed = Boolean(state?.busy) && !pendingRequest && !checking;
-  byId('codex-doctor').hidden = collapsed || byId('provider').value !== 'codex';
-  byId('new-run').dataset.collapsed = String(collapsed);
-  byId('start-form').hidden = collapsed;
-  byId('start-busy').hidden = !collapsed;
-  byId('start-fields').disabled =
-    unavailable || Boolean(state?.busy) || !state?.repos.length || Boolean(pendingRequest);
+  byId('start-fields').disabled = unavailable || Boolean(state?.busy) || Boolean(pendingRequest);
+  byId('start-button').disabled =
+    !state?.repos.length || (provider === 'claude' && !byId('accept-claude-boundary').checked);
+  byId('repository').disabled = byId('issue-url').disabled = !state?.repos.length;
   byId('retry-request').disabled = unavailable;
   document.querySelectorAll('[data-idle-control]').forEach((node) => {
     node.disabled = unavailable || Boolean(state?.busy) || Boolean(pendingRequest);
@@ -141,26 +134,117 @@ function applyAvailability() {
   });
 }
 
-function modelOptions() {
-  const model = byId('model').value.trim();
-  const reasoningEffort = byId('reasoning-effort').value;
-  const provider = byId('provider').value;
+const labelFor = (provider) =>
+  ({ codex: 'Codex', claude: 'Claude Code' })[provider] || 'Choose an agent';
+let provider = 'codex';
+const settings = new Map();
+const diagnostics = new Map();
+function readSettings(agent, prefix = '') {
+  const model = byId(prefix + 'model').value.trim();
+  const reasoningEffort = byId(prefix + 'reasoning-effort').value;
+  const planModel = byId(prefix + 'plan-model').value.trim();
   return {
     ...(model ? { model } : {}),
     ...(reasoningEffort ? { reasoningEffort } : {}),
-    provider,
-    // The server rejects a Claude request unless the user ticked the explicit acceptance.
-    ...(provider === 'claude'
-      ? { acceptClaudePermissionBoundary: byId('accept-claude-boundary').checked }
-      : {}),
+    ...(agent === 'codex' && planModel ? { planModel } : {}),
   };
 }
-
-function showProviderBoundary() {
-  const claude = byId('provider').value === 'claude';
-  byId('claude-boundary').hidden = !claude;
-  if (!claude) byId('accept-claude-boundary').checked = false;
+function loadSettings(agent, prefix = '') {
+  const chosen = settings.get(agent);
+  byId(prefix + 'model').value = chosen?.model || '';
+  byId(prefix + 'reasoning-effort').value = chosen?.reasoningEffort || '';
+  byId(prefix + 'plan-model').value = chosen?.planModel || '';
+  byId(prefix + 'plan-model-option').hidden = agent !== 'codex';
+}
+function chooseAgent(next) {
+  settings.set(provider, readSettings(provider));
+  provider = next;
+  loadSettings(provider);
+  byId('accept-claude-boundary').checked = false;
+  byId('claude-boundary').hidden = provider !== 'claude';
+  for (const node of document.querySelectorAll('[data-agent]'))
+    node.setAttribute('aria-pressed', String(node.dataset.agent === provider));
+  byId('settings-title').textContent = labelFor(provider) + ' settings';
+  byId('check-agent').textContent = 'Check ' + labelFor(provider);
+  renderDoctor(diagnostics.get(provider));
   applyAvailability();
+}
+function resumeDialog(run, switching) {
+  settings.set(provider, readSettings(provider));
+  const dialog = byId('resume-dialog');
+  const target = byId('target-agent');
+  target.value =
+    switching && run.provider
+      ? run.provider === 'claude'
+        ? 'codex'
+        : 'claude'
+      : run.provider || 'codex';
+  byId('target-label').hidden = Boolean(run.provider);
+  byId('resume-context').textContent =
+    run.repo.fullName + ' #' + run.issue.number + ' · ' + run.issue.title;
+  byId('handoff-warning').hidden = !switching;
+  const update = () => {
+    byId('resume-consent').checked = false;
+    byId('resume-boundary').hidden = target.value !== 'claude';
+    byId('resume-heading').textContent =
+      (switching ? 'Switch to ' : 'Continue with ') + labelFor(target.value);
+    byId('confirm-resume').textContent = switching ? 'Confirm switch' : 'Continue';
+    loadSettings(target.value, 'resume-');
+  };
+  target.onchange = update;
+  update();
+  byId('confirm-resume').onclick = () => {
+    const to = target.value;
+    if (to === 'claude' && !byId('resume-consent').checked) {
+      byId('resume-consent').focus();
+      byId('resume-consent').reportValidity();
+      return;
+    }
+    dialog.close();
+    startRequest('/api/runs/' + run.id + '/resume', {
+      ...readSettings(to, 'resume-'),
+      provider: to,
+      ...(to === 'claude' ? { acceptClaudePermissionBoundary: true } : {}),
+      ...(switching
+        ? { handoff: { from: run.provider || 'unknown', to, updatedAt: run.updatedAt } }
+        : {}),
+    });
+  };
+  dialog.showModal();
+}
+function renderWorkspace() {
+  const active = state?.runs.find((r) => r.id === selectedRunId);
+  const starting = state?.busy && state.operation?.kind === 'start' && !state.operation.runId;
+  byId('new-run').hidden = Boolean(active || starting);
+  byId('selected-run').hidden = !active;
+  byId('new-task').setAttribute('aria-current', String(!active));
+  byId('workspace-title').textContent = active
+    ? 'Issue #' + active.issue.number + ' · ' + labelFor(active.provider)
+    : 'New run';
+  const stage = active?.status;
+  const steps = ['Plan', 'Implement', 'Check', 'Review', 'Publish'];
+  const index = {
+    planning: 0,
+    awaiting_plan: 0,
+    preparing: 1,
+    implementing: 1,
+    checking: 2,
+    reviewing: 3,
+    awaiting_publish: 4,
+    publishing: 4,
+    completed: 5,
+  }[stage];
+  const track = byId('stage-track');
+  track.hidden = index === undefined;
+  if (!track.hidden)
+    track.replaceChildren(
+      ...steps.map((text, i) => {
+        const item = element('li', text);
+        if (i === index) item.setAttribute('aria-current', 'step');
+        if (i < index) item.className = 'done';
+        return item;
+      }),
+    );
 }
 
 async function performAction(action) {
@@ -197,10 +281,15 @@ async function submitPendingRequest() {
 
 function startRequest(path, body) {
   if (actionBusy || pendingRequest || !connected) return;
-  if (body.provider === 'claude' && body.acceptClaudePermissionBoundary !== true) {
+  if (
+    path !== '/api/doctor' &&
+    body.provider === 'claude' &&
+    body.acceptClaudePermissionBoundary !== true
+  ) {
     showError('Accept the Claude Code permission boundary before using the Claude provider.');
     return;
   }
+  if (path !== '/api/doctor') byId('accept-claude-boundary').checked = false;
   pendingRequest = { path, body: { requestId: crypto.randomUUID(), ...body } };
   void submitPendingRequest();
 }
@@ -211,7 +300,11 @@ function selectRun(id) {
     runKey = undefined;
     listKey = undefined;
   }
-  if (state) renderRunList(state.runs);
+  if (state) {
+    renderRunList(state.runs);
+    renderWorkspace();
+    byId('workspace-title').focus();
+  }
   void refresh();
 }
 
@@ -236,7 +329,16 @@ function renderRepositories(repos) {
   byId('no-repositories').hidden = repos.length > 0;
   byId('repositories').replaceChildren(
     ...repos.map((repo) => {
-      const item = element('div', undefined, 'repository-item');
+      const item = button(
+        '',
+        () => {
+          selectRun(undefined);
+          byId('repository').value = repo.name;
+          byId('issue-url').focus();
+        },
+        'repository-item',
+      );
+      item.dataset.idleControl = '';
       item.append(
         element('div', repo.name, 'repository-name'),
         element('div', repo.fullName, 'repository-detail'),
@@ -258,7 +360,10 @@ function renderRunList(runs) {
       const item = button('', () => selectRun(run.id), 'run-item');
       item.setAttribute('aria-current', String(run.id === selectedRunId));
       item.append(element('span', `#${run.issue.number} ${run.issue.title}`, 'run-title'));
-      item.append(element('span', run.repo.fullName, 'run-meta'), statusBadge(run.status));
+      item.append(
+        element('span', run.repo.fullName + ' · ' + labelFor(run.provider), 'run-meta'),
+        statusBadge(run.status),
+      );
       return item;
     }),
   );
@@ -271,8 +376,8 @@ function renderDoctor(checks) {
   if (!checks?.length) return;
   const blocked = checks.filter((check) => !check.ok).length;
   const summary = blocked
-    ? `Codex · ${blocked} of ${checks.length} checks blocked`
-    : `Codex · All ${checks.length} checks passed`;
+    ? `${labelFor(provider)} · ${blocked} of ${checks.length} checks blocked`
+    : `${labelFor(provider)} · All ${checks.length} checks passed`;
   const list = element('ul', undefined, 'doctor-checks');
   for (const check of checks) {
     const row = element('li');
@@ -291,8 +396,11 @@ function renderOperation(operation) {
   const container = byId('operation');
   container.replaceChildren();
   const doctor = operation?.kind === 'doctor';
-  renderDoctor(doctor ? operation.checks : undefined);
-  container.hidden = !operation || (doctor && operation.status === 'completed');
+  if (doctor) {
+    diagnostics.set(operation.provider, operation.checks);
+    renderDoctor(diagnostics.get(provider));
+  }
+  container.hidden = !operation || operation.status === 'completed';
   if (container.hidden) return;
   const description = element('div');
   const waiting = state.prompt?.operationId === operation.id;
@@ -306,7 +414,7 @@ function renderOperation(operation) {
           : waiting
             ? 'Your decision is needed'
             : doctor
-              ? 'Checking the Codex environment…'
+              ? 'Checking ' + labelFor(operation.provider) + '…'
               : 'Workflow is running';
   description.append(element('p', title));
   description.append(
@@ -657,6 +765,18 @@ function runTimeline(id, open) {
         time.dateTime = event.at;
         time.title = event.at;
         row.append(time, statusBadge(event.status));
+        if (event.provider) row.append(element('small', labelFor(event.provider)));
+        if (event.previousChecks)
+          row.append(
+            element(
+              'small',
+              event.previousChecks.passed +
+                '/' +
+                event.previousChecks.total +
+                ' checks · review ' +
+                event.previousChecks.review,
+            ),
+          );
         list.append(row);
       }
       output.append(list);
@@ -722,12 +842,17 @@ function renderSelectedRun(view) {
   const actions = element('div', undefined, 'actions');
   if (run.status !== 'completed') {
     const resume = button(
-      'Resume run',
-      () => startRequest(`/api/runs/${run.id}/resume`, modelOptions()),
+      run.provider ? 'Continue with ' + labelFor(run.provider) : 'Choose agent',
+      () => resumeDialog(run, !run.provider),
       'primary',
     );
     resume.dataset.idleControl = '';
     actions.append(resume);
+    if (run.provider) {
+      const change = button('Switch agent', () => resumeDialog(run, true));
+      change.dataset.idleControl = '';
+      actions.append(change);
+    }
   }
   const inspect = button('Inspect current diff', () =>
     performAction(async () => {
@@ -793,7 +918,8 @@ async function refresh() {
     if (newPrompt) {
       lastPromptId = state.prompt.id;
       selectedRunId = state.prompt.run.id;
-    } else if (!selectedRunId && state.runs.length) selectedRunId = state.runs[0].id;
+    } else if (state.busy && state.operation?.runId) selectedRunId = state.operation.runId;
+    renderWorkspace();
     renderRunList(state.runs);
     renderPrompt(state.prompt);
     renderOperation(state.operation);
@@ -831,18 +957,36 @@ async function poll() {
   if (!invalidSession) setTimeout(poll, 1000);
 }
 
-byId('check-codex').addEventListener('click', () => {
-  if (byId('provider').value === 'codex') startRequest('/api/doctor', { provider: 'codex' });
-});
+byId('new-task').addEventListener('click', () => selectRun(undefined));
+byId('close-resume').addEventListener('click', () => byId('resume-dialog').close());
+for (const node of document.querySelectorAll('[data-agent]'))
+  node.addEventListener('click', () => chooseAgent(node.dataset.agent));
+byId('check-agent').addEventListener('click', () =>
+  startRequest('/api/doctor', {
+    provider,
+    ...(provider === 'claude'
+      ? { acceptClaudePermissionBoundary: byId('accept-claude-boundary').checked }
+      : {}),
+  }),
+);
 byId('start-form').addEventListener('submit', (event) => {
   event.preventDefault();
   startRequest('/api/runs', {
     repo: byId('repository').value,
     issueUrl: byId('issue-url').value.trim(),
-    ...modelOptions(),
+    ...readSettings(provider),
+    provider,
+    ...(provider === 'claude'
+      ? { acceptClaudePermissionBoundary: byId('accept-claude-boundary').checked }
+      : {}),
   });
 });
-byId('provider').addEventListener('change', showProviderBoundary);
+byId('accept-claude-boundary').addEventListener('change', () => {
+  diagnostics.delete('claude');
+  renderDoctor();
+  applyAvailability();
+});
+chooseAgent('codex');
 byId('retry-request').addEventListener('click', () => {
   if (pendingRequest) void submitPendingRequest();
 });
