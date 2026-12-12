@@ -5,6 +5,14 @@ import { RunSchema } from './contracts.ts';
 const Transition = z.object({
   at: z.iso.datetime({ precision: 3 }),
   status: RunSchema.shape.status,
+  provider: RunSchema.shape.provider,
+  previousChecks: z
+    .object({
+      passed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+      review: z.enum(['passed', 'blocked', 'pending']),
+    })
+    .optional(),
 });
 
 export interface RunHistory {

@@ -11,8 +11,8 @@
   <body>
     <a class="skip-link" href="#workspace">Skip to workspace</a>
     <header class="app-header">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">A</span>AgentGate</div>
-      <span class="local-label">Local workflow workspace</span>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">Λ</span>AgentGate</div>
+      <span class="local-label"><span aria-hidden="true">/</span> Local workspace</span>
       <div class="connection" id="connection" role="status">Connecting…</div>
     </header>
 
@@ -21,6 +21,7 @@
 
     <div class="app-layout">
       <aside class="sidebar" aria-label="Repositories and runs">
+        <button id="new-task" type="button" class="new-task" data-idle-control>＋ New run</button>
         <section aria-labelledby="repositories-heading">
           <h2 id="repositories-heading">Repositories</h2>
           <div id="repositories" class="repository-list"></div>
@@ -39,54 +40,69 @@
 
       <main id="workspace" class="workspace">
         <div class="workspace-heading">
-          <div>
-            <h1>Issue to pull request</h1>
-            <p>Review the plan. Inspect the result. Approve the exact commit.</p>
-          </div>
+          <h1 id="workspace-title" tabindex="-1">New run</h1>
+          <ol id="stage-track" class="stage-track" aria-label="Workflow progress"></ol>
+        </div>
+        <div id="request-retry" class="request-retry" hidden>
+          <p>
+            The server response was lost. Retry the same request to find out whether it started.
+          </p>
+          <button id="retry-request" type="button">Retry request</button>
         </div>
 
         <section id="operation" class="operation" aria-label="Current operation" hidden></section>
         <section id="prompt" class="approval" aria-labelledby="prompt-heading" hidden></section>
 
-        <section id="new-run" class="new-run" aria-labelledby="new-run-heading">
-          <h2 id="new-run-heading">Start a run</h2>
-          <p id="start-busy" class="hint" hidden>
-            A workflow is in progress. You can start another run when it finishes.
-          </p>
+        <section id="new-run" class="new-run" aria-labelledby="workspace-title">
           <form id="start-form">
             <fieldset id="start-fields">
               <div class="start-inputs">
                 <label
-                  >Repository<select id="repository" name="repository" required>
+                  >Repository<select id="repository" required>
                     <option value="">Choose a repository</option>
                   </select></label
                 >
-                <label class="issue-input"
+                <label
                   >GitHub issue URL<input
                     id="issue-url"
-                    name="issue-url"
                     type="url"
                     required
                     placeholder="https://github.com/owner/repo/issues/123"
                     autocomplete="off"
                 /></label>
-                <button id="start-button" class="primary" type="submit">Start run</button>
+              </div>
+              <p id="no-repositories" class="hint" hidden>
+                Register a project from your terminal with
+                <code>agentgate repo add &lt;local-path&gt;</code>. Use the same state directory.
+              </p>
+              <div class="agent-picker" role="group" aria-label="Agent">
+                <button type="button" data-agent="codex" aria-pressed="true">
+                  <span class="agent-icon" aria-hidden="true">›_</span
+                  ><span>Codex<small>ChatGPT</small></span>
+                </button>
+                <button type="button" data-agent="claude" aria-pressed="false">
+                  <span class="agent-icon" aria-hidden="true">✳</span
+                  ><span>Claude Code<small>Claude subscription</small></span>
+                </button>
               </div>
               <details class="model-options">
-                <summary>Provider and model options</summary>
+                <summary id="settings-title">Codex settings</summary>
                 <div class="model-inputs">
-                  <label
-                    >Provider<select id="provider" name="provider">
-                      <option value="codex" selected>Codex (default)</option>
-                      <option value="claude">Claude Code</option>
-                    </select></label
-                  >
                   <label
                     >Model<input
                       id="model"
                       name="model"
                       type="text"
                       placeholder="Use the configured CLI default"
+                      autocomplete="off"
+                  /></label>
+                  <label id="plan-model-option"
+                    >Planning model<input
+                      id="plan-model"
+                      name="plan-model"
+                      type="text"
+                      maxlength="128"
+                      placeholder="Same as Model"
                       autocomplete="off"
                   /></label>
                   <label
@@ -100,62 +116,99 @@
                     </select></label
                   >
                 </div>
-                <label id="claude-boundary" class="boundary" hidden
-                  ><input
-                    id="accept-claude-boundary"
-                    name="accept-claude-boundary"
-                    type="checkbox"
-                  />
-                  I accept that Claude Code has no OS-level isolation for its file tools: Claude
-                  Code permission rules, not an operating-system sandbox, keep it inside the
-                  worktree.</label
-                >
-                <p class="hint">These choices apply to a new run or its next resume only.</p>
               </details>
+              <div class="environment">
+                <div class="doctor-actions">
+                  <strong>Environment</strong>
+                  <button
+                    type="button"
+                    id="check-agent"
+                    aria-describedby="doctor-note"
+                    data-idle-control
+                  >
+                    Check Codex
+                  </button>
+                </div>
+                <p id="doctor-note" class="hint">
+                  Runs local tools and tests connectivity to 1.1.1.1:443. No model calls.
+                </p>
+                <div id="doctor-report" role="status"></div>
+              </div>
+              <label id="claude-boundary" class="boundary" hidden
+                ><input id="accept-claude-boundary" name="accept-claude-boundary" type="checkbox" />
+                I accept Claude Code’s file access rules for this run. Its file tools have no OS
+                sandbox.</label
+              >
+
+              <div class="launch-row">
+                <span>Review the plan before any edits.</span
+                ><button id="start-button" class="primary" type="submit">Create plan →</button>
+              </div>
             </fieldset>
           </form>
-          <div id="codex-doctor" hidden>
-            <div class="doctor-actions">
-              <button
-                id="check-codex"
-                type="button"
-                aria-describedby="doctor-note"
-                data-idle-control
-                disabled
-              >
-                Check Codex environment
-              </button>
-              <p id="doctor-note" class="hint">
-                Runs local tools, creates temporary files and tests network access to
-                <code>1.1.1.1:443</code>. No model calls.
-              </p>
-            </div>
-            <div id="doctor-report" role="status"></div>
-          </div>
-          <p id="no-repositories" class="hint" hidden>
-            Register a local repository in your terminal first:
-            <code>agentgate repo add &lt;local-path&gt;</code>. If you use a custom state directory,
-            pass the same <code>--home</code>.
+        </section>
+        <section
+          id="selected-run"
+          class="selected-run"
+          aria-labelledby="selected-run-heading"
+          hidden
+        ></section>
+        <dialog id="resume-dialog" aria-labelledby="resume-heading">
+          <h2 id="resume-heading"></h2>
+          <p id="resume-context"></p>
+          <label id="target-label"
+            >Continue with<select id="target-agent">
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+            </select></label
+          >
+          <p id="handoff-warning">
+            The new agent receives the issue, plan, worktree access, diff and repair context.
+            Checks, review and publication approval will repeat.
           </p>
-          <div id="request-retry" class="request-retry" hidden>
-            <p>
-              The server response was lost. Retry the same request to find out whether it started.
-            </p>
-            <button id="retry-request" type="button">Retry request</button>
+          <details class="model-options">
+            <summary>Model settings for this invocation</summary>
+            <div class="model-inputs">
+              <label
+                >Model<input
+                  id="resume-model"
+                  name="model"
+                  type="text"
+                  placeholder="Use the configured CLI default"
+                  autocomplete="off"
+              /></label>
+              <label id="resume-plan-model-option"
+                >Planning model<input
+                  id="resume-plan-model"
+                  name="plan-model"
+                  type="text"
+                  maxlength="128"
+                  placeholder="Same as Model"
+                  autocomplete="off"
+              /></label>
+              <label
+                >Reasoning effort<select id="resume-reasoning-effort" name="reasoning-effort">
+                  <option value="">CLI default</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="xhigh">Extra high</option>
+                  <option value="max">Maximum</option>
+                </select></label
+              >
+            </div>
+          </details>
+          <label class="boundary" id="resume-boundary"
+            ><input type="checkbox" id="resume-consent" required />I accept Claude Code file
+            permissions for this invocation. Its file tools have no OS sandbox.</label
+          >
+          <div class="actions">
+            <button id="close-resume" type="button">Cancel</button
+            ><button type="button" class="primary" id="confirm-resume" data-idle-control>
+              Continue
+            </button>
           </div>
-        </section>
-
-        <section id="selected-run" class="selected-run" aria-labelledby="selected-run-heading">
-          <div class="empty-state">
-            <div class="empty-symbol" aria-hidden="true">↳</div>
-            <h2 id="selected-run-heading">Your next change starts with an issue</h2>
-            <p>Start a run above, or select a saved run to inspect its plan and results.</p>
-            <p class="hint">
-              Implementation waits for your plan approval. Publication requires a separate decision.
-            </p>
-          </div>
-        </section>
-
+        </dialog>
         <details id="activity" class="activity" hidden>
           <summary>Controller activity</summary>
           <pre id="activity-output"></pre>

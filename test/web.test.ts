@@ -20,7 +20,7 @@ const doctorRequest = () => ({
   body: { requestId: randomUUID(), provider: 'codex' },
 });
 
-test('web doctor uses a protected Codex-only request without workflow options', async (t) => {
+test('web doctor uses a protected provider request without workflow options', async (t) => {
   const f = await webFixture(t);
   const request = doctorRequest();
   for (const [header, status] of [
@@ -31,7 +31,7 @@ test('web doctor uses a protected Codex-only request without workflow options', 
     assert.equal(response.status, status);
   }
   for (const fields of [
-    { provider: 'claude' },
+    { provider: 'other' },
     { requestId: 'invalid' },
     { repo: 'example' },
     { model: 'x' },
@@ -141,6 +141,7 @@ test('web workflow requires plan, dependency, and exact-commit publication decis
   const operation = await f.start({
     ...f.startBody(),
     model: 'gpt-6.1-sol',
+    planModel: 'gpt-planner',
     reasoningEffort: 'high',
   });
   const plan = await f.prompt('plan');
@@ -169,6 +170,7 @@ test('web workflow requires plan, dependency, and exact-commit publication decis
   assert.deepEqual(f.state.modelOptions, [
     {
       model: 'gpt-6.1-sol',
+      planModel: 'gpt-planner',
       reasoningEffort: 'high',
       provider: undefined,
       acceptClaudePermissionBoundary: undefined,
@@ -189,6 +191,7 @@ test('web passes an explicitly accepted Claude provider selection to the agent f
   assert.deepEqual(f.state.modelOptions, [
     {
       model: 'sonnet',
+      planModel: undefined,
       reasoningEffort: undefined,
       provider: 'claude',
       acceptClaudePermissionBoundary: true,
@@ -230,11 +233,38 @@ test('declined dependencies pause until an explicit resume and new readiness dec
   assert.equal((await f.finished(operation.id)).resultStatus, 'preparing');
   assert.equal((await f.getState()).prompt, null);
   assert.deepEqual(f.state.stages, ['plan']);
-  const resumed = await f.json<WebOperation>(`/api/runs/${prepared.run.id}/resume`, {
+  const resumePath = `/api/runs/${prepared.run.id}/resume`;
+  const unsupportedPlanModel = await f.send(resumePath, {
     method: 'POST',
-    body: { requestId: randomUUID() },
+    body: {
+      requestId: randomUUID(),
+      provider: 'claude',
+      acceptClaudePermissionBoundary: true,
+      planModel: 'gpt-resume-planner',
+    },
+  });
+  assert.equal(unsupportedPlanModel.status, 400, unsupportedPlanModel.text);
+  const resumed = await f.json<WebOperation>(resumePath, {
+    method: 'POST',
+    body: { requestId: randomUUID(), planModel: 'gpt-resume-planner' },
   });
   const next = await f.prompt('prepared');
+  assert.deepEqual(f.state.modelOptions, [
+    {
+      model: undefined,
+      planModel: undefined,
+      reasoningEffort: undefined,
+      provider: undefined,
+      acceptClaudePermissionBoundary: undefined,
+    },
+    {
+      model: undefined,
+      planModel: 'gpt-resume-planner',
+      reasoningEffort: undefined,
+      provider: undefined,
+      acceptClaudePermissionBoundary: undefined,
+    },
+  ]);
   assert.notEqual(next.id, prepared.id);
   await f.respond(next, 'approve');
   await f.respond(await f.prompt('publication'), 'reject');
@@ -578,9 +608,11 @@ test('malformed, oversized and authority-bearing bodies fail before workflow exe
     { ordinaryPrApproved: true },
     { repo: '../state' },
     { model: 'bad model' },
+    { planModel: 'bad model' },
     { reasoningEffort: 'unknown' },
     { provider: 'claude' },
     { provider: 'claude', acceptClaudePermissionBoundary: false },
+    { provider: 'claude', acceptClaudePermissionBoundary: true, planModel: 'gpt-planner' },
     { provider: 'codex', acceptClaudePermissionBoundary: true },
     { provider: 'other' },
   ]) {
@@ -618,7 +650,7 @@ test('authenticated history works during approval and survives a restart without
     after.events.map((e) => e.status),
     ['planning', 'awaiting_plan', 'cancelled'],
   );
-  assert.deepEqual(Object.keys(after.events.at(-1)!).sort(), ['at', 'status']);
+  assert.deepEqual(Object.keys(after.events.at(-1)!).sort(), ['at', 'provider', 'status']);
   assert.equal(f.state.snapshotCalls, 0);
   assert.equal(f.state.publishCalls, 0);
   assert.deepEqual(f.state.stages, ['plan']);
@@ -646,4 +678,135 @@ test('static responses restrict browser privileges and API data is scrubbed', as
   assert.doesNotMatch(response.text, /do-not-display/);
   assert.match(response.text, /REDACTED/);
   assert.match(String(response.headers['content-type']), /application\/json/);
+});
+
+test('switches both ways without replaying implementation or carrying publication approval', async (t) => {
+  const f = await webFixture(t);
+  const { pending, operation } = await f.publication();
+  await f.respond(pending, 'reject');
+  await f.finished(operation.id);
+  const id = pending.run.id;
+  const path = '/api/runs/' + id + '/resume';
+  let saved = await f.store.getRun(id);
+  const original = saved.candidateCommit;
+  const start = (body: object) =>
+    f.json<WebOperation>(path, { method: 'POST', body: { requestId: randomUUID(), ...body } });
+  const target = { provider: 'claude', acceptClaudePermissionBoundary: true };
+  const missing = await start(target);
+  assert.match((await f.finished(missing.id)).error ?? '', /Confirm the agent change/);
+  const stale = await start({
+    ...target,
+    handoff: { from: 'codex', to: 'claude', updatedAt: 'stale' },
+  });
+  assert.equal((await f.finished(stale.id)).status, 'failed');
+  assert.equal(f.state.checkCalls, 1);
+  for (const to of ['claude', 'codex'] as const) {
+    const body = {
+      requestId: randomUUID(),
+      ...(to === 'claude' ? target : { provider: to }),
+      handoff: { from: saved.provider, to, updatedAt: saved.updatedAt },
+    };
+    const next = await start(body);
+    const again = await start(body);
+    assert.equal(again.id, next.id);
+    const review = await f.prompt('publication');
+    assert.equal(review.run.candidateCommit, original);
+    assert.equal(review.run.provider, to);
+    assert.equal(review.run.publicationApproval, undefined);
+    assert.equal(review.run.worktree, pending.run.worktree);
+    await f.respond(review, 'reject');
+    await f.finished(next.id);
+    saved = await f.store.getRun(id);
+    assert.ok(!JSON.stringify(saved).includes('acceptClaudePermissionBoundary'));
+  }
+  assert.equal(f.state.checkCalls, 3);
+  assert.deepEqual(f.state.stages, ['plan', 'implement', 'review', 'review', 'review']);
+  assert.equal(f.state.publishCalls, 0);
+  assert.equal(
+    (await f.store.getHistory(id)).events.filter((e) => e.previousChecks?.review === 'passed')
+      .length,
+    2,
+  );
+});
+
+test('failed target preflight retains the original agent and legacy runs need explicit selection', async (t) => {
+  const f = await webFixture(t);
+  const operation = await f.start();
+  const plan = await f.prompt('plan');
+  await f.respond(plan, 'reject');
+  await f.finished(operation.id);
+  const id = plan.run.id;
+  const saved = await f.store.getRun(id);
+  f.state.doctorReady = false;
+  const resume = async (options: object) => {
+    const next = await f.json<WebOperation>('/api/runs/' + id + '/resume', {
+      method: 'POST',
+      body: { requestId: randomUUID(), ...options },
+    });
+    return f.finished(next.id);
+  };
+  const blocked = await resume({
+    provider: 'claude',
+    acceptClaudePermissionBoundary: true,
+    handoff: { from: 'codex', to: 'claude', updatedAt: saved.updatedAt },
+  });
+  assert.equal(blocked.resultStatus, 'blocked');
+  assert.equal((await f.store.getRun(id)).provider, 'codex');
+  delete saved.provider;
+  delete saved.checkEnvironment;
+  await f.store.saveRun(saved);
+  assert.match((await resume({})).error ?? '', /Choose an agent/);
+  assert.deepEqual(f.state.stages, ['plan']);
+});
+
+test('Claude diagnostics and workflow use a separate sandbox without calling Codex', async (t) => {
+  const f = await webFixture(t);
+  f.sandbox.doctor = async () => {
+    throw new Error('Codex must not be used');
+  };
+  const request = await f.json<WebOperation>('/api/doctor', {
+    method: 'POST',
+    body: { requestId: randomUUID(), provider: 'claude' },
+  });
+  const result = await f.finished(request.id);
+  assert.equal(result.provider, 'claude');
+  assert.equal(result.checks?.find((c) => c.label === 'File permission consent')?.ok, false);
+  const start = await f.start({
+    ...f.startBody(),
+    provider: 'claude',
+    acceptClaudePermissionBoundary: true,
+  });
+  await f.respond(await f.prompt('plan'), 'approve');
+  await f.respond(await f.prompt('prepared'), 'approve');
+  const publish = await f.prompt('publication');
+  assert.equal(publish.run.provider, 'claude');
+  await f.respond(publish, 'approve');
+  assert.equal((await f.finished(start.id)).resultStatus, 'completed');
+});
+
+test('agent switch reconciles an already created PR without a second publication', async (t) => {
+  const f = await webFixture(t);
+  const { operation, pending } = await f.publication();
+  f.git.publish = async () => {
+    throw new Error('Connection interrupted after publication');
+  };
+  await f.respond(pending, 'approve');
+  await f.finished(operation.id);
+  const run = await f.store.getRun(pending.run.id);
+  assert.equal(run.status, 'failed');
+  assert.ok(run.publicationApproval);
+  f.git.reconcilePublication = async () => 'https://github.com/owner/example/pull/42';
+  const next = await f.json<WebOperation>('/api/runs/' + run.id + '/resume', {
+    method: 'POST',
+    body: {
+      requestId: randomUUID(),
+      provider: 'claude',
+      acceptClaudePermissionBoundary: true,
+      handoff: { from: 'codex', to: 'claude', updatedAt: run.updatedAt },
+    },
+  });
+  assert.equal((await f.finished(next.id)).resultStatus, 'completed');
+  assert.equal((await f.store.getRun(run.id)).prUrl, 'https://github.com/owner/example/pull/42');
+  assert.equal(f.state.checkCalls, 1);
+  assert.deepEqual(f.state.stages, ['plan', 'implement', 'review']);
 });

@@ -1,20 +1,23 @@
 import { z } from 'zod';
-import { ModelOptionsSchema } from '../adapters/agent-prompt.ts';
-import { checkProviderSelection, ProviderSelectionShape } from '../adapters/providers.ts';
-import { RepoSchema, type RepoProfile, type Run } from '../core/contracts.ts';
+import { AgentSelectionOptionsSchema, checkProviderSelection } from '../adapters/providers.ts';
+import { HandoffSchema, RepoSchema, type RepoProfile, type Run } from '../core/contracts.ts';
 import type { PullRequestDraft } from '../core/publication.ts';
 
-const ResumeRequestShape = ModelOptionsSchema.extend(ProviderSelectionShape).extend({
+const ResumeRequestShape = AgentSelectionOptionsSchema.extend({
   requestId: z.string().uuid(),
 });
 export const DoctorRequestSchema = z
   .object({
     requestId: z.string().uuid(),
-    provider: z.literal('codex'),
+    provider: z.enum(['claude', 'codex']),
+    acceptClaudePermissionBoundary: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((x) => x.provider === 'claude' || x.acceptClaudePermissionBoundary === undefined);
 export type DoctorRequest = z.infer<typeof DoctorRequestSchema>;
-export const ResumeRequestSchema = ResumeRequestShape.strict().superRefine(checkProviderSelection);
+export const ResumeRequestSchema = ResumeRequestShape.extend({ handoff: HandoffSchema.optional() })
+  .strict()
+  .superRefine(checkProviderSelection);
 export const StartRequestSchema = ResumeRequestShape.extend({
   repo: RepoSchema.shape.name,
   issueUrl: z.string().url().max(2_048),
@@ -43,6 +46,7 @@ export type ResumeRequest = z.infer<typeof ResumeRequestSchema>;
 export type PromptReply = z.infer<typeof PromptReplySchema>;
 
 export interface WebOperation {
+  provider?: Run['provider'];
   id: string;
   kind: 'start' | 'resume' | 'doctor';
   requestId: string;
@@ -64,6 +68,7 @@ export interface PendingPrompt {
 }
 
 export interface RunSummary {
+  provider?: Run['provider'];
   id: string;
   repo: Pick<RepoProfile, 'name' | 'fullName'>;
   issue: Pick<Run['issue'], 'number' | 'title' | 'url'>;

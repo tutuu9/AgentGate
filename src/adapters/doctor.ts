@@ -4,8 +4,23 @@ import { execute, type Executor } from './process.ts';
 import { CODEX_VERSION } from './sandbox.ts';
 
 /** Recovery text is selected locally, never derived from subprocess output. */
-export function codexRecoveryHint(name: string): string {
+export function recoveryHint(name: string): string {
   switch (name) {
+    case 'linux-claude-acceptance':
+      return 'Independent Claude runs on Linux are blocked pending native acceptance. See issue #48.';
+    case 'claude-version':
+    case 'claude-prerequisites':
+      return 'Install the supported Claude Code version and check AGENTGATE_CLAUDE_PATH.';
+    case 'claude-auth':
+      return 'Sign in with a Claude subscription in the separate AgentGate Claude profile.';
+    case 'claude-permission-boundary':
+      return 'Review and accept Claude file permissions for this invocation.';
+    case 'mxc-platform':
+    case 'claude-platform':
+      return 'Check Windows ProcessContainer support, Node 24.21+ and the optional MXC SDK.';
+    case 'mxc-tools':
+    case 'mxc-isolation':
+      return 'Check offline npm and MXC support with agentgate doctor --provider claude.';
     case 'node':
       return 'Select Node.js 24 and restart AgentGate.';
     case 'git':
@@ -38,7 +53,7 @@ export function codexRecoveryHint(name: string): string {
 }
 
 /** Call under the run lock. Host checks alone can never establish isolation. */
-export async function checkCodexEnvironment(
+export async function checkEnvironmentReadiness(
   sandbox: Pick<SandboxRunner, 'doctor'>,
   signal: AbortSignal,
   run: Executor = execute,

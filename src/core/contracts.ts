@@ -71,8 +71,19 @@ export const CheckResultSchema = z.object({
   durationMs: z.number().nonnegative(),
 });
 export type CheckResult = z.infer<typeof CheckResultSchema>;
+export const ProviderSchema = z.enum(['codex', 'claude']);
+export const HandoffSchema = z
+  .object({
+    from: z.enum(['codex', 'claude', 'unknown']),
+    to: ProviderSchema,
+    updatedAt: z.string().min(1).max(64),
+  })
+  .strict();
+export type Handoff = z.infer<typeof HandoffSchema>;
 export const RunSchema = z.object({
   schemaVersion: z.literal(1),
+  provider: ProviderSchema.optional(),
+  checkEnvironment: z.string().min(1).max(128).optional(),
   id: z.string().uuid(),
   repo: RepoSchema,
   issue: IssueSchema,
@@ -157,6 +168,7 @@ export interface GitHubGateway {
   diff(worktree: string, baseCommit: string, signal?: AbortSignal): Promise<string>;
   commit(worktree: string, tree: string, message: string, signal?: AbortSignal): Promise<string>;
   verifyCommit(worktree: string, commit: string, tree: string, signal?: AbortSignal): Promise<void>;
+  reconcilePublication?(run: Run, signal?: AbortSignal): Promise<string | undefined>;
   publish(
     run: Run,
     draft: boolean,
