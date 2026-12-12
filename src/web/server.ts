@@ -122,6 +122,9 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       if (path === '/api/state') return sendJson(response, 200, await controller.state());
       const run = path.match(/^\/api\/runs\/([^/]+)$/);
       if (run) return sendJson(response, 200, await controller.getRun(Identifier.parse(run[1])));
+      const history = path.match(/^\/api\/runs\/([^/]+)\/history$/);
+      if (history)
+        return sendJson(response, 200, await controller.getHistory(Identifier.parse(history[1])));
       const operation = path.match(/^\/api\/operations\/([^/]+)$/);
       if (operation)
         return sendJson(response, 200, controller.getOperation(Identifier.parse(operation[1])));

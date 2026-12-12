@@ -25,6 +25,7 @@ Usage:
   agentgate repo add <local-path> [--name <name>] [--checks <checks.json>]
   agentgate run <issue-url> --repo <name>
   agentgate status [run-id] [--json]
+  agentgate history <run-id> [--json]
   agentgate inspect <run-id> [--json]
   agentgate resume <run-id>
   agentgate cleanup <run-id>
@@ -92,7 +93,9 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error('AgentGate requires Node.js 24.');
   const command = positionals[0];
   if (
-    !['doctor', 'repo', 'run', 'status', 'inspect', 'resume', 'cleanup', 'web'].includes(command!)
+    !['doctor', 'repo', 'run', 'status', 'history', 'inspect', 'resume', 'cleanup', 'web'].includes(
+      command!,
+    )
   )
     throw new Error(`Unknown command: ${command}. Use --help.`);
   if (values.port !== undefined && command !== 'web')
@@ -201,6 +204,26 @@ export async function main(argv: string[]): Promise<number> {
           show(
             `${run.id}  ${run.status}  ${run.repo.fullName}#${run.issue.number}  ${run.updatedAt}`,
           );
+      return 0;
+    }
+    if (command === 'history') {
+      if (
+        positionals.length !== 2 ||
+        values.repo !== undefined ||
+        values.name !== undefined ||
+        values.checks !== undefined
+      )
+        throw new Error('Use: agentgate history <run-id> [--json] [--home <path>]');
+      const history = await store.getHistory(required(positionals[1], 'run-id'));
+      if (values.json) show(JSON.stringify(history, null, 2));
+      else {
+        if (history.truncated)
+          show('Showing recent transitions only. Earlier records were omitted.');
+        if (history.incomplete)
+          show('Incomplete history. Invalid or unfinished records were skipped.');
+        if (!history.events.length) show('No recorded transitions available.');
+        for (const event of history.events) show(`${event.at}  ${event.status}`);
+      }
       return 0;
     }
     if (command === 'inspect') {

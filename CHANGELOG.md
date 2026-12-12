@@ -6,6 +6,7 @@ User-visible changes and release notes are recorded here.
 
 - Codex diagnostics block when the sandbox returns no isolation evidence.
 - The local web interface can check the Codex environment before a run. Blocked checks include recovery steps in the browser and terminal. CLI JSON output keeps its existing shape.
+- View recent workflow transitions with `agentgate history <run-id>` or **Run timeline** in the local browser. History remains available during active work and after a restart.
 
 ## 0.2.0-beta.2 — 2026-11-21
 

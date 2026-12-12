@@ -594,6 +594,37 @@ test('malformed, oversized and authority-bearing bodies fail before workflow exe
   assert.deepEqual(await f.store.listRuns(), []);
 });
 
+test('authenticated history works during approval and survives a restart without touching the worktree', async (t) => {
+  const f = await webFixture(t);
+  const operation = await f.start();
+  const plan = await f.prompt('plan');
+  const path = `/api/runs/${plan.run.id}/history`;
+  assert.equal((await f.send(path, { headers: { 'X-AgentGate-Token': undefined } })).status, 401);
+  assert.equal((await f.send('/api/runs/not-a-uuid/history')).status, 400);
+  assert.equal((await f.send(`/api/runs/${randomUUID()}/history`)).status, 404);
+  assert.equal((await f.send(path, { method: 'POST', body: {} })).status, 404);
+  const history = () => f.json<{ events: { at: string; status: string }[] }>(path);
+  const pending = await history();
+  assert.deepEqual(
+    pending.events.map((e) => e.status),
+    ['planning', 'awaiting_plan'],
+  );
+  assert.equal((await f.getState()).prompt?.id, plan.id);
+  await f.respond(plan, 'reject');
+  await f.finished(operation.id);
+  await f.restart();
+  const after = await history();
+  assert.deepEqual(
+    after.events.map((e) => e.status),
+    ['planning', 'awaiting_plan', 'cancelled'],
+  );
+  assert.deepEqual(Object.keys(after.events.at(-1)!).sort(), ['at', 'status']);
+  assert.equal(f.state.snapshotCalls, 0);
+  assert.equal(f.state.publishCalls, 0);
+  assert.deepEqual(f.state.stages, ['plan']);
+  assert.equal((await f.getState()).operation, null);
+});
+
 test('static responses restrict browser privileges and API data is scrubbed', async (t) => {
   const f = await webFixture(t);
   f.state.issueTitle = '<img src=x onerror=alert(1)>';
