@@ -178,7 +178,9 @@ agentgate run https://github.com/YOUR-OWNER/YOUR-REPO/issues/123 --repo example 
 agentgate resume RUN-ID --model gpt-6.1-sol --reasoning-effort high
 ```
 
-Codex also accepts `--plan-model <id>` for planning and plan revisions. Execution and review use `--model`. These options apply to the current invocation; repeat them on `resume`. AgentGate ignores the Codex user configuration during agent execution, so configure the selection through these flags. Omitting the flags leaves model selection to the pinned CLI's defaults. The selected model must be available to the authenticated account; AgentGate does not retry with a different model or API billing if it is unavailable.
+Set `--plan-model <id>` to use a separate Codex model for the first plan and its revisions. Implementation, repair, and review use `--model` or the pinned CLI's default. Without a planning override, planning uses the same model selection as the other stages.
+
+These options apply to the current invocation; repeat them on `resume`. AgentGate ignores the Codex user configuration during agent execution, so configure the selection through these flags. Omitting the flags leaves model selection to the pinned CLI's defaults. The selected model must be available to the authenticated account; AgentGate does not retry with a different model or API billing if it is unavailable.
 
 After plan approval, the CLI shows the worktree and pauses for dependency preparation. Review dependency scripts before running an installer there, then confirm that the approved checks work offline. AgentGate does not install packages automatically or supply production secrets. Changes outside the approved path scope block progress rather than silently expanding the plan.
 
@@ -229,7 +231,7 @@ agentgate web --port 4317 --home /absolute/path/to/agentgate-state
 
 Open the private link printed in the terminal. The server binds only to `127.0.0.1`; the default port `0` chooses a free port. Keep it running while using the browser. Starting the server does not run a doctor, invoke a model, or start a workflow, and does not require an interactive terminal. The same native preflight and authentication checks run before every workflow start or resume.
 
-The browser lists registered repositories and saved runs. Start an issue by URL, optionally select the provider, model and reasoning effort, and review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
+The browser lists registered repositories and saved runs. Start an issue by URL. You can select the provider, model, and reasoning effort, and set a separate planning model for Codex. Review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
 
 Select **Check Codex** or **Check Claude Code** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Each agent has its own settings and diagnostic report. Selecting a saved run opens its current stage, log, approvals and available actions.
 
