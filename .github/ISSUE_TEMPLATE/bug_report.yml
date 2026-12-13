@@ -5,7 +5,19 @@ body:
   - type: markdown
     attributes:
       value: |
-        For vulnerabilities, follow SECURITY.md. Do not include credentials, raw model reasoning, private Issue bodies, or production logs.
+        [Report vulnerabilities privately](https://github.com/tutuu9/AgentGate/security/advisories/new). Omit credentials, browser access links, raw model reasoning, private issues and production logs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did this happen?
+      options:
+        - Install or upgrade
+        - CLI
+        - Local web interface
+        - Both interfaces
+        - Other
+    validations:
+      required: true
   - type: textarea
     id: expected
     attributes:
@@ -24,7 +36,7 @@ body:
     id: versions
     attributes:
       label: Environment
-      description: AgentGate commit/version, operating system, Node.js, Git, gh, and Codex versions.
+      description: Include the AgentGate version or commit, operating system, Node.js, Git, gh, Codex and, if selected, Claude Code versions.
     validations:
       required: true
   - type: textarea
