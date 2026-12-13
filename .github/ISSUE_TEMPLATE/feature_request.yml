@@ -2,11 +2,16 @@ name: Feature request
 description: Propose a focused workflow improvement with acceptance criteria.
 title: 'feat: '
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a fictional repository and issue. Keep account details, access links and private code out of the example.
   - type: textarea
     id: problem
     attributes:
       label: User and problem
       description: Describe the concrete workflow and the manual step or limitation to improve.
+      placeholder: When resuming a run in the CLI, I need to know which checks I already approved.
     validations:
       required: true
   - type: textarea

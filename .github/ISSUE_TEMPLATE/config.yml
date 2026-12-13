@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/tutuu9/AgentGate/security/advisories/new
+    about: Send sensitive findings privately to the maintainers.
+  - name: Installation and setup
+    url: https://github.com/tutuu9/AgentGate#quick-start
+    about: Check prerequisites, installation and account setup before opening an issue.

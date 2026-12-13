@@ -8,7 +8,9 @@ Use [GitHub private vulnerability reporting](https://github.com/tutuu9/AgentGate
 
 If that channel is unavailable, open a public Issue requesting a private reporting channel without disclosing exploit details, credentials, private code, or sensitive logs. There is no promised response-time SLA or supported stable release yet.
 
-Include the AgentGate commit/version, operating system, Node.js and Codex versions, expected boundary, observed behavior, and a minimal reproduction using fake secrets and a disposable repository. Remove private Issue contents and unrelated filesystem paths from shared evidence.
+Include the AgentGate version or commit, interface, operating system, Node.js and Codex versions, and the Claude Code version if selected. Describe the expected boundary and observed behavior using a disposable repository and fake secrets.
+
+Before sharing screenshots or diagnostics, remove the private browser link, access tokens, account details, private issue text and unrelated filesystem paths. Never attach a state directory or an authentication profile.
 
 ## Intended trust boundaries
 

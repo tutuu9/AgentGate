@@ -1,74 +1,75 @@
-# AgentGate
+<h1 align="center">
+  <img src=".github/assets/banner.svg" width="100%" alt="AgentGate — run coding agents locally. Approve the plan and the exact commit." />
+</h1>
 
-A local TypeScript controller with CLI and browser interfaces that takes a selected GitHub Issue through an approved plan, isolated coding work, checks, review, and a separately approved pull request.
+<p align="center">
+  <a href="https://github.com/tutuu9/AgentGate/releases"><img alt="Latest public beta" src="https://img.shields.io/github/v/release/tutuu9/AgentGate?include_prereleases&amp;sort=semver&amp;label=beta&amp;color=128578" /></a>
+  <a href="https://github.com/tutuu9/AgentGate/actions/workflows/ci.yml"><img alt="Windows and Ubuntu CI" src="https://github.com/tutuu9/AgentGate/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
+  <a href="#requirements"><img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-39734b?logo=nodedotjs&amp;logoColor=white" /></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/tutuu9/AgentGate?color=3465a4" /></a>
+</p>
 
-**Status:** `0.2.0-beta.2` is the latest public beta, available as a [GitHub prerelease](https://github.com/tutuu9/AgentGate/releases/tag/v0.2.0-beta.2) with the CLI and local web interface in one installable tarball. It adds an optional [Claude Code provider](#use-the-claude-code-provider) next to the default Codex provider. [Release notes](CHANGELOG.md) · [Install](#install-the-beta-tarball)
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#the-workflow">Demo</a> ·
+  <a href="#use-the-local-web-interface">Web UI</a> ·
+  <a href="#inspect-resume-and-clean-up">CLI</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/web-ui-dark.png" />
-  <img src=".github/assets/web-ui-light.png" alt="AgentGate browser interface asking for publication approval: the run's repository, branch, exact and base commits, linked issue, and a colored diff, with run history in the sidebar." />
-</picture>
+**AgentGate** turns a GitHub issue into a draft pull request from your local clone. Use the CLI or a private browser tab. Review the plan before any edits, then inspect the diff, checks and independent review before approving a push.
 
-_The [local web interface](#use-the-local-web-interface) waiting for publication approval. The repository, issue and diff are sample data._
+## Quick start
 
-## Key properties
+The steps below use Codex, the default agent. For independent Claude Code on Windows, follow the [Claude setup](#use-the-claude-code-provider) instead.
 
-- **Two human gates.** You approve the plan and its checks before any code is written, then separately approve publication of one exact commit. Merging and deployment stay with you.
-- **Fail-closed sandboxing.** Real filesystem and network probes must pass before any model runs. There is no fallback to full access or a weaker sandbox.
-- **Credentials stay in the controller.** Agents and checks never receive GitHub credentials. Codex uses a separate ChatGPT login; API-key billing is refused.
-- **Durable and recoverable.** Every step is checkpointed. Cancellation preserves work, resume revalidates it, and changed sources invalidate earlier checks and approvals.
-- **One core, two interfaces.** The CLI and the loopback-only browser interface drive the same workflow. See the [architecture](docs/architecture.md) and [design decisions](docs/decisions.md).
+1. **Install** with Node.js 24 and npm. [Verify and install a public beta](#install-the-beta-tarball) or [build from source](#install-from-source).
+2. **Connect** GitHub CLI and a separate ChatGPT login for Codex. Check the [Windows or Ubuntu requirements](#requirements) and [configure authentication](#configure-authentication-and-state).
+3. **Run** these commands with your own local clone. Confirm the mandatory checks during registration. Continue only when every required diagnostic passes.
+
+```sh
+agentgate doctor
+agentgate repo add /path/to/your/clone --name example
+agentgate web
+```
+
+Open the private link and paste an issue URL from that repository. Prefer the terminal? [Run an issue from the CLI](#run-an-issue).
+
+> [!NOTE]
+> The [public builds](https://github.com/tutuu9/AgentGate/releases) are betas. This branch documents the `0.2.0-beta.3` candidate, including the redesigned workspace, provider handoff, Codex planning models, diagnostics and run history. See the [changelog](CHANGELOG.md) for what shipped in each archive.
 
 ## The workflow
 
-1. Register a local clone and approve its mandatory check commands.
-2. Select an Issue belonging to that repository.
-3. Review the plan, base commit, allowed paths, and checks; approve it or ask for a revision.
-4. Prepare dependencies yourself in the separate Git worktree.
-5. Let the selected agent implement the plan, then run the approved checks offline.
-6. Review the result with a separate read-only agent invocation. A failed check or blocking review permits one repair attempt within the same scope.
-7. Inspect the diff, check output, review, branch, and exact candidate commit; separately approve push and draft PR creation.
-8. Decide yourself whether to mark the PR ready, merge, or deploy.
+![AgentGate demo showing plan approval, worktree preparation, a one-line fix and the decision to publish or keep it locally](.github/assets/approvals.gif)
 
-If draft PRs are unavailable, AgentGate asks again before creating an ordinary PR. The approved branch may already have been pushed at that point. Refusing publication preserves local work.
+_Sample issue with simulated agents, checks and GitHub. [View a still screenshot](#use-the-local-web-interface)._
 
-## Platform status
+| Stage                           | What happens                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| GitHub issue                    | AgentGate reads the issue from your registered repository and proposes a plan.                                           |
+| **Gate 1 · Approve the plan**   | Check the base commit, paths and required commands. Approve, request a revision or stop.                                 |
+| Worktree                        | You prepare dependencies. The agent edits in a separate worktree. Checks run offline, followed by an independent review. |
+| **Gate 2 · Approve the commit** | Inspect the diff, results and exact commit. Authorize a push and draft PR, or keep the work local and resume later.      |
 
-Windows MXC has recorded authenticated CLI and browser workflows through draft PR creation, including refusal and recovery. On the supported Ubuntu environment, native checks passed for filesystem and network isolation, process lifecycle, Node compatibility, and offline project checks. These Linux checks ran without authentication or a model call. An authenticated Linux Issue-to-PR run is tracked separately. [Platform evidence](docs/acceptance.md) · [Browser evidence](docs/web-acceptance.md) · [Linux follow-up #19](https://github.com/tutuu9/AgentGate/issues/19)
+A failed check or blocking finding allows one repair attempt within scope. If GitHub cannot create a draft, AgentGate asks again before opening a regular PR. The branch may already have been pushed. You control merging and deployment.
 
-Windows uses explicit MXC isolation with networking disabled. The earlier legacy Windows attempt with Codex 0.154.0 failed the outside-file read and loopback-network boundaries; that backend is no longer selected. Every environment must pass the real probes before model execution. See the [acceptance record](docs/acceptance.md) for measured results.
+## Key properties
 
-## Requirements
-
-- Node.js **24** and npm; Git; GitHub CLI (`gh`) authenticated to your own GitHub account.
-- A local repository with an `origin` on `github.com` and permission to push a branch and create a PR. Public and private repositories are supported by the workflow; GitHub account and organization policies still apply.
-- For Codex, **Codex CLI 0.166.0 on Windows or 0.154.0 on Linux**, with ChatGPT authentication in a separate AgentGate profile. Other versions fail the compatibility check until explicitly validated.
-- Native Windows with Microsoft Execution Containers (MXC), or the supported Linux environment below. Windows selects MXC explicitly and blocks execution if the device or managed policy cannot support it; there is no legacy fallback. See [MXC compatibility](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility).
-- For independent Claude workflows, **Claude Code CLI 2.1.287** on supported Windows with Node.js 24.21+ (24.x) for `--provider claude`, signed in with your Claude subscription in a separate AgentGate profile. This provider runs without OS-level isolation for its file tools; see [Use the Claude Code provider](#use-the-claude-code-provider).
-- Dependencies and check tools that can run offline. The preview targets Node.js/TypeScript repositories and one active run per AgentGate state directory.
-
-Linux execution needs distribution-provided `bubblewrap` and permission to create sandbox namespaces. On Ubuntu 24.04, a missing distro `bwrap-userns-restrict` AppArmor profile can prevent startup; see the [official Linux sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites). Recorded native runs used the packaged profile, preserved the system-wide AppArmor setting, and ran Codex as the ordinary runner user. Every live doctor check and separate ChatGPT authentication remain mandatory.
-
-Linux also requires Ubuntu 24.04, systemd 255 with a running user manager and its local bus, unified cgroup v2, `/bin/bash`, `/usr/bin/cat`, and `/usr/bin/env`. The `linux-process-supervision` doctor check verifies these prerequisites before native execution. AgentGate starts a separate user service for each sandbox invocation and checks the owned cgroup before releasing runtime state. It never provisions the manager, invokes `sudo`, or falls back to process-group-only termination. See [Linux supervision and recovery](docs/architecture.md#linux-process-supervision).
-
-The Node compatibility boundary additionally requires Linux x86_64, distro Python 3.12, and bubblewrap 0.9. The `linux-network-filter` check verifies its trusted helpers. AgentGate retains the isolated network namespace and denies network sockets while allowing anonymous stream/seqpacket socketpairs used by Node subprocesses. Datagram/raw socketpairs remain unsupported. Unknown launch forms or missing enforcement evidence block execution; no managed proxy is enabled.
-
-Keep Linux AgentGate state outside the target worktree and readable runtime roots (including the Node installation, `/usr`, and `/etc`). These locations are rejected before session creation because the pinned filesystem backend cannot preserve launcher access beneath an explicitly masked parent.
-
-Earlier native acceptance found a surviving descendant after cancellation and incompatible captured stdin/stdout/stderr of nested Node processes (`EPERM`, missing input, and discarded output). The combined 2026-11-02 native runs passed those checks with the production supervision and IPC boundary. Production doctor now derives `linux-workflow-support` from the live filesystem, network, Node IPC, and prerequisite results; authentication is checked separately. An unconfirmed stop retains the lock, service metadata, sessions, and fixtures, including the original abort, timeout, or output-limit cause.
-
-Controller npm checks support the standard `node_modules/npm` installation layout. AgentGate validates that package and runs its selected entry point with the controller's Node.js 24. Only the npm package receives additional read access for those checks; an unsupported layout or a runtime inside the worktree/state directory is rejected.
-
-macOS, GitHub Enterprise hosts, cross-repository forks, hosted workers, and webhooks are not implemented in this preview.
+- **Codex by default.** Choose a [planning model](#run-an-issue) separately. Live sandbox probes and subscription authentication must pass before execution.
+- **Optional [Claude Code](#use-the-claude-code-provider).** Its file tools rely on permission rules without OS-level isolation. You must accept this on each invocation. Independent checks require Windows MXC and Node.js 24.21+ in the 24.x line. Independent Claude execution on Linux is blocked.
+- **Local control.** The controller keeps GitHub credentials out of agents and checks. [Inspect or resume a run](#inspect-resume-and-clean-up) after interruption. Prior approvals are revalidated.
 
 ## Install the beta tarball
 
-Use Node.js 24 and npm. Download `agentgate-0.2.0-beta.2.tgz` and `SHA256SUMS` from the [`v0.2.0-beta.2` prerelease](https://github.com/tutuu9/AgentGate/releases/tag/v0.2.0-beta.2) into an empty directory. The following commands compare the SHA-256 digest and filename before installing into `./agentgate-beta`. [GitHub releases](https://github.com/tutuu9/AgentGate/releases)
+Download the matching `.tgz` archive and `SHA256SUMS` from **one** [GitHub prerelease](https://github.com/tutuu9/AgentGate/releases) into an empty directory. Use Node.js 24 and npm. Check the archive name against the version you chose, then verify the digest before installing.
 
 **Windows PowerShell**
 
 ```powershell
-$archive = 'agentgate-0.2.0-beta.2.tgz'
+$files = @(Get-ChildItem -File -Filter 'agentgate-*.tgz')
+if ($files.Count -ne 1 -or $files[0].Name -cnotmatch '^agentgate-\d+\.\d+\.\d+-beta\.\d+\.tgz$') { throw 'Expected one beta archive.' }
+$archive = $files[0].Name
 $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive -ErrorAction Stop).Hash.ToLowerInvariant()
 $expected = (Get-Content -LiteralPath .\SHA256SUMS -Raw -ErrorAction Stop).TrimEnd()
 if ($expected -cne "$digest  $archive") { throw 'SHA-256 verification failed.' }
@@ -81,16 +82,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Installation failed.' }
 **Ubuntu**
 
 ```sh
-archive=agentgate-0.2.0-beta.2.tgz
-sha256sum "$archive" | diff - SHA256SUMS &&
+set -- agentgate-*.tgz
+[ "$#" -eq 1 ] && [ -f "$1" ] &&
+  archive="$1" &&
+  sha256sum "$archive" | diff - SHA256SUMS &&
   npm install --prefix ./agentgate-beta --ignore-scripts "./$archive" &&
   ./agentgate-beta/node_modules/.bin/agentgate --version &&
   ./agentgate-beta/node_modules/.bin/agentgate --help
 ```
 
-`--version` should print `0.2.0-beta.2`. Use that same launcher for the `agentgate` commands below, or add its `node_modules/.bin` directory to your PATH. Installing the tarball can require registry access for its runtime dependency. Once installed, help and version work offline. To run an Issue workflow, configure the separate GitHub and ChatGPT logins below and run `agentgate doctor`.
+`--version` should match the archive version. Use that same launcher for the `agentgate` commands below, or add its `node_modules/.bin` directory to your PATH. Installing the tarball can require registry access for runtime dependencies. Once installed, help and version work offline. For Codex, configure separate GitHub and ChatGPT logins and run `agentgate doctor`. For [Claude Code](#use-the-claude-code-provider), include optional dependencies and use the provider-specific diagnostics.
 
 ## Install from source
+
+<details>
+<summary>Build and link a trusted checkout</summary>
 
 From a trusted checkout, build and link the CLI locally.
 
@@ -107,6 +113,47 @@ agentgate --version
 `npm run check` includes the build. Alternatively, run `npm run build` and use `node dist/cli/main.js --help` without a global link. `npm pack` creates an installable local tarball; this is not a public release or registry publication.
 
 `--version` prints the version from the CLI's own `package.json`; the help banner uses the same metadata. Both commands work offline without authentication or an interactive terminal and do not initialize state.
+
+</details>
+
+## Requirements
+
+- Node.js **24** and npm; Git; GitHub CLI (`gh`) authenticated to your own GitHub account.
+- A local repository with an `origin` on `github.com` and permission to push a branch and create a PR. Public and private repositories are supported by the workflow; GitHub account and organization policies still apply.
+- For Codex, **Codex CLI 0.166.0 on Windows or 0.154.0 on Linux**, with ChatGPT authentication in a separate AgentGate profile. Other versions fail the compatibility check until explicitly validated.
+- Native Windows with Microsoft Execution Containers (MXC), or the supported Linux environment below. Windows selects MXC explicitly and blocks execution if the device or managed policy cannot support it; there is no legacy fallback. See [MXC compatibility](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility).
+- For independent Claude workflows, **Claude Code CLI 2.1.287** on supported Windows with Node.js 24.21+ (24.x) for `--provider claude`, signed in with your Claude subscription in a separate AgentGate profile. This provider runs without OS-level isolation for its file tools; see [Use the Claude Code provider](#use-the-claude-code-provider).
+- Dependencies and check tools that can run offline. The preview targets Node.js/TypeScript repositories and one active run per AgentGate state directory.
+
+<details>
+<summary>Ubuntu prerequisites, isolation checks and recovery</summary>
+
+Linux execution needs distribution-provided `bubblewrap` and permission to create sandbox namespaces. On Ubuntu 24.04, a missing distro `bwrap-userns-restrict` AppArmor profile can prevent startup; see the [official Linux sandbox prerequisites](https://learn.chatgpt.com/docs/sandboxing#prerequisites). Recorded native runs used the packaged profile, preserved the system-wide AppArmor setting, and ran Codex as the ordinary runner user. Every live doctor check and separate ChatGPT authentication remain mandatory.
+
+Linux also requires Ubuntu 24.04, systemd 255 with a running user manager and its local bus, unified cgroup v2, `/bin/bash`, `/usr/bin/cat`, and `/usr/bin/env`. The `linux-process-supervision` doctor check verifies these prerequisites before native execution. AgentGate starts a separate user service for each sandbox invocation and checks the owned cgroup before releasing runtime state. It never provisions the manager, invokes `sudo`, or falls back to process-group-only termination. See [Linux supervision and recovery](docs/architecture.md#linux-process-supervision).
+
+The Node compatibility boundary additionally requires Linux x86_64, distro Python 3.12, and bubblewrap 0.9. The `linux-network-filter` check verifies its trusted helpers. AgentGate retains the isolated network namespace and denies network sockets while allowing anonymous stream/seqpacket socketpairs used by Node subprocesses. Datagram/raw socketpairs remain unsupported. Unknown launch forms or missing enforcement evidence block execution; no managed proxy is enabled.
+
+Keep Linux AgentGate state outside the target worktree and readable runtime roots (including the Node installation, `/usr`, and `/etc`). These locations are rejected before session creation because the pinned filesystem backend cannot preserve launcher access beneath an explicitly masked parent.
+
+Earlier native acceptance found a surviving descendant after cancellation and incompatible captured stdin/stdout/stderr of nested Node processes (`EPERM`, missing input, and discarded output). The combined 2026-11-02 native runs passed those checks with the production supervision and IPC boundary. Production doctor now derives `linux-workflow-support` from the live filesystem, network, Node IPC, and prerequisite results; authentication is checked separately. An unconfirmed stop retains the lock, service metadata, sessions, and fixtures, including the original abort, timeout, or output-limit cause.
+
+</details>
+
+Controller npm checks support the standard `node_modules/npm` installation layout. AgentGate validates that package and runs its selected entry point with the controller's Node.js 24. Only the npm package receives additional read access for those checks; an unsupported layout or a runtime inside the worktree/state directory is rejected.
+
+macOS, GitHub Enterprise hosts, cross-repository forks, hosted workers, and webhooks are not implemented in this preview.
+
+## Platform status
+
+Windows MXC has recorded authenticated CLI and browser workflows through draft PR creation, including refusal and recovery. On the supported Ubuntu environment, native checks passed for filesystem and network isolation, process lifecycle, Node compatibility, and offline project checks. These Linux checks ran without authentication or a model call. An authenticated Linux Issue-to-PR run is tracked separately. [Platform evidence](docs/acceptance.md) · [Browser evidence](docs/web-acceptance.md) · [Linux follow-up #19](https://github.com/tutuu9/AgentGate/issues/19)
+
+<details>
+<summary>Windows isolation details</summary>
+
+Windows uses explicit MXC isolation with networking disabled. The earlier legacy Windows attempt with Codex 0.154.0 failed the outside-file read and loopback-network boundaries; that backend is no longer selected. Every environment must pass the real probes before model execution. See the [acceptance record](docs/acceptance.md) for measured results.
+
+</details>
 
 ## Configure authentication and state
 
@@ -160,6 +207,9 @@ agentgate repo add /absolute/path/to/my-repository --name example
 agentgate run https://github.com/YOUR-OWNER/YOUR-REPO/issues/123 --repo example
 ```
 
+<details>
+<summary>Custom checks, model selection and dependency preparation</summary>
+
 Use a native Windows path when running in PowerShell. Registration suggests existing `lint`, `typecheck`, `test`, and `build` npm scripts and asks you to confirm the exact commands. To supply an explicit list, create a JSON file and pass `--checks /path/to/checks.json`:
 
 ```json
@@ -186,9 +236,40 @@ After plan approval, the CLI shows the worktree and pauses for dependency prepar
 
 On Windows, agent and check Node processes receive fixed `--preserve-symlinks --preserve-symlinks-main` options so script loading works without reading denied ancestor-directory metadata. Caller-supplied `NODE_OPTIONS` are discarded. This changes module identity for linked packages; projects using linked native modules need their own compatibility checks.
 
+</details>
+
+## Use the local web interface
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/web-ui-dark.png" />
+  <img src=".github/assets/web-ui-light.png" alt="AgentGate browser interface asking for publication approval: the run's repository, branch, exact and base commits, linked issue, and a colored diff, with run history in the sidebar." />
+</picture>
+
+_The [local web interface](#use-the-local-web-interface) waiting for publication approval. The repository, issue and diff are sample data._
+
+Register repositories and their mandatory checks with `agentgate repo add`, then start:
+
+```sh
+agentgate web
+# Optional fixed port and state home:
+agentgate web --port 4317 --home /absolute/path/to/agentgate-state
+```
+
+Open the private link printed in the terminal. The server binds only to `127.0.0.1`; the default port `0` chooses a free port. Keep it running while using the browser. Starting the server does not run a doctor, invoke a model, or start a workflow, and does not require an interactive terminal. The same native preflight and authentication checks run before every workflow start or resume.
+
+The browser lists registered repositories and saved runs. Start an issue by URL. You can select the provider, model, and reasoning effort, and set a separate planning model for Codex. Review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
+
+Select **Check Codex** or **Check Claude Code** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Each agent has its own settings and diagnostic report. Selecting a saved run opens its current stage, log, approvals and available actions.
+
+The interface polls saved state without changing the Git index. During active work, a diff is available once the workflow presents it for publication approval. For an inactive run, **Inspect diff** takes the same exclusive lock used by the CLI. Another active controller or an uncertain shutdown blocks that inspection instead of modifying a live index.
+
+Reloading or closing a browser tab does not cancel work or answer a prompt. Use **Stop run**, or Ctrl+C in the server terminal, to request cancellation. AgentGate preserves unpublished work. After restarting the server, open its new link and explicitly resume a saved run. Existing durable approvals are revalidated by the core, and stale process locks require the documented manual recovery.
+
+The link contains a fresh per-server access token in its URL fragment. The page moves it to tab-scoped session storage and removes the fragment from the address bar. Treat the link as private: anyone who can use that token on this machine can control this server. API requests require the token; mutations also require the exact local Origin and JSON. Do not forward the port or publish the link. The browser never receives GitHub or model credentials. Untrusted issue, code, and report text is displayed as text rather than executable HTML.
+
 ## Use the Claude Code provider
 
-Codex is the default provider. You can instead select the Claude Code CLI explicitly for planning, implementation, and review. In this source checkout, Claude uses Microsoft MXC directly on Windows. You can run without Codex, a ChatGPT login or Docker. The published beta predates this change.
+Codex is the default provider. You can instead select the Claude Code CLI explicitly for planning, implementation, and review. Starting with the `0.2.0-beta.3` candidate, Claude uses Microsoft MXC directly on supported Windows systems. Earlier public betas still require Codex for checks.
 
 Use Node.js 24.21 or later in the 24.x line and include optional dependencies when installing. AgentGate uses `@microsoft/mxc-sdk@1.2.0` and requires native ProcessContainer support. Microsoft collects [required MXC diagnostics](https://github.com/microsoft/mxc/blob/v1.2.0/docs/telemetry.md). Mandatory commands run offline. If the SDK, native probes or Claude subscription checks are unavailable, execution stops.
 
@@ -219,28 +300,6 @@ agentgate resume RUN-ID --provider claude --accept-claude-permission-boundary --
 
 Doctor reports `claude-permission-boundary` as `BLOCKED` until you accept it, and requires Claude Code exactly `2.1.287`. Resume defaults to the saved provider. Select a different provider with `--provider` and confirm the handoff. In the workspace, stop active work, wait for shutdown, then select **Switch agent**. A legacy run requires an explicit selection. The target receives the issue, worktree, plan, diff and repair context. AgentGate keeps the branch and active-time budget, repeats checks and review, and requests a fresh decision for the exact commit. No provider switch happens automatically.
 
-## Use the local web interface
-
-Register repositories and their mandatory checks with `agentgate repo add`, then start:
-
-```sh
-agentgate web
-# Optional fixed port and state home:
-agentgate web --port 4317 --home /absolute/path/to/agentgate-state
-```
-
-Open the private link printed in the terminal. The server binds only to `127.0.0.1`; the default port `0` chooses a free port. Keep it running while using the browser. Starting the server does not run a doctor, invoke a model, or start a workflow, and does not require an interactive terminal. The same native preflight and authentication checks run before every workflow start or resume.
-
-The browser lists registered repositories and saved runs. Start an issue by URL. You can select the provider, model, and reasoning effort, and set a separate planning model for Codex. Review each decision: approve or revise the plan, confirm that you prepared dependencies in the worktree, then inspect the diff, checks, review, exact commit, and proposed PR text before publication. Creating an ordinary PR when a draft is unavailable needs a separate decision. Registration, check configuration, authentication, and cleanup remain CLI tasks.
-
-Select **Check Codex** or **Check Claude Code** to run the same checks before registering a repository or entering an issue URL. This uses temporary files, tests network access to `1.1.1.1:443` and takes the run lock. Use **Cancel check** to stop it. Review each `BLOCKED` result, follow its suggested next step and select the button again to retry. The report is local to this server session. It creates no run, calls no model and grants no approval. Each agent has its own settings and diagnostic report. Selecting a saved run opens its current stage, log, approvals and available actions.
-
-The interface polls saved state without changing the Git index. During active work, a diff is available once the workflow presents it for publication approval. For an inactive run, **Inspect diff** takes the same exclusive lock used by the CLI. Another active controller or an uncertain shutdown blocks that inspection instead of modifying a live index.
-
-Reloading or closing a browser tab does not cancel work or answer a prompt. Use **Cancel operation**, or Ctrl+C in the server terminal, to request cancellation; unpublished work is preserved. After restarting the server, open its new link and explicitly resume a saved run. Existing durable approvals are revalidated by the core, and stale process locks require the documented manual recovery.
-
-The link contains a fresh per-server access token in its URL fragment. The page moves it to tab-scoped session storage and removes the fragment from the address bar. Treat the link as private: anyone who can use that token on this machine can control this server. API requests require the token; mutations also require the exact local Origin and JSON. Do not forward the port or publish the link. The browser never receives GitHub or model credentials. Untrusted issue, code, and report text is displayed as text rather than executable HTML.
-
 ## Inspect, resume, and clean up
 
 | Command                            | Purpose                                                                                                    |
@@ -256,6 +315,9 @@ Ctrl+C cancels active work. Failed, cancelled, blocked, or crash-interrupted wor
 
 To see where work stopped or a check ran again, open **Run timeline** on the selected run or use `agentgate history <run-id>`. Choose **Refresh timeline** for a fresh snapshot. Both views work during an active run and after a restart. They show UTC times and statuses only. Use `status` for the current saved state.
 
+<details>
+<summary>Timeline limits, recovery, budgets and exit codes</summary>
+
 History covers up to 100 records from the last 256 KiB of the event log. In JSON, `events` contains the validated `at` and `status` pairs. `truncated` flags omitted earlier data and `incomplete` flags malformed or unfinished records in the window. An existing run without a log returns an empty list. A crash can interrupt logging, so the timeline cannot establish that a step succeeded or that a user gave approval.
 
 A crashed controller can leave its run lock while an orphan worker is still active. AgentGate does not reclaim that lock merely because its PID is gone. Verify that the entire worker/check process tree has stopped, or restart the machine; back up the state and remove only the exact stale `run.lock` after confirming no AgentGate process remains. Keep every run record and worktree. See [recovery details](docs/architecture.md#state-and-recovery).
@@ -264,18 +326,23 @@ The default active execution budget is 60 minutes per run, excluding time spent 
 
 Exit code `2` reports blocked doctor checks or a saved failed/blocked/cancelled run; `1` reports an invocation error. Exit code `0` can also mean that work is waiting for your approval or preparation: inspect the printed status before treating a command as completed.
 
+</details>
+
 ## Boundaries and limitations
 
 Git worktrees separate changes; they are not a security sandbox. Codex runs use the native Codex permission boundary. Independent Claude runs use direct MXC for checks. The optional Claude Code provider instead relies on Claude Code's own permission rules after your explicit acceptance. GitHub credentials remain in the controller, and agents do not receive controller credential environment variables. Live verification is still required for each supported environment; see [security](SECURITY.md).
 
 The controller records validated structured results and redacted diagnostics rather than raw model reasoning. Redaction is a best-effort safeguard, not proof that arbitrary output contains no secrets. Keep authentication caches, production credentials, and unrelated private files out of the worktree. Local state can contain private Issue text and code-related reports.
 
-The globally installed `clean-code` skill is a contributor convenience, not a runtime dependency. Project conventions live in [AGENTS.md](AGENTS.md), which [CLAUDE.md](CLAUDE.md) imports.
-
 ## Development
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture](docs/architecture.md), [decisions](docs/decisions.md), and the [roadmap](docs/roadmap.md). Tests use fake providers and disposable repositories; they must not use real model credentials or paid APIs. CI is configured for Windows and Ubuntu with Node.js 24.
 
+<details>
+<summary>Native Linux validation history</summary>
+
 A Native Linux lifecycle workflow jointly exercises [#6](https://github.com/tutuu9/AgentGate/issues/6) and [#7](https://github.com/tutuu9/AgentGate/issues/7) on disposable Ubuntu runners without authentication or model calls. After both fixes merged, [native acceptance on main](https://github.com/tutuu9/AgentGate/actions/runs/41404729439) and [Windows/Ubuntu CI](https://github.com/tutuu9/AgentGate/actions/runs/41403589070) passed at `fab2054`, completing the native criteria in [#1](https://github.com/tutuu9/AgentGate/issues/1). Historical failures and environment limitations remain in the acceptance record. This does not establish an authenticated Linux Issue-to-PR workflow or a stable release.
 
-Licensed under [MIT](LICENSE).
+</details>
+
+[Report a vulnerability privately](SECURITY.md#reporting-a-vulnerability) · [MIT license](LICENSE)

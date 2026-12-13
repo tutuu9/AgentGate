@@ -1,6 +1,6 @@
 # Contributing
 
-AgentGate is preparing its first public beta. Start with [AGENTS.md](AGENTS.md), the shared contributor and coding-agent instructions. Keep code, documentation, issues, pull requests, and commits in English.
+AgentGate ships [public betas](https://github.com/tutuu9/AgentGate/releases). Start with [AGENTS.md](AGENTS.md), the shared contributor and coding-agent instructions. Keep code, documentation, issues, pull requests, and commits in English.
 
 ## Local development
 
@@ -46,6 +46,16 @@ The repository uses UTF-8 and LF endings as specified by `.editorconfig` and `.g
 
 ## Documentation and releases
 
+For README changes, check links and examples in both GitHub themes. Use disposable fixtures for screenshots and label simulated checks. Keep release artwork in `.github/assets/` outside the installable package.
+
 Document the behavior that exists. Add an entry to `CHANGELOG.md` for a user-visible change and record significant architectural decisions in `docs/decisions.md`. Keep installation examples runnable and make limitations explicit.
 
 Development versions remain previews until the release criteria in the roadmap and acceptance record are met. A human chooses the release version, reviews the changelog and package contents, and approves any tag or registry publication. Semantic versioning starts with the documented public CLI and state compatibility contract; incompatible state changes require an explicit migration or a clear refusal, never a silent reset.
+
+### Prepare a beta draft
+
+1. In a PR, align the beta version in both npm manifests and add one matching `## X.Y.Z-beta.N` entry in [CHANGELOG.md](CHANGELOG.md). Use absolute URLs in that entry so the release notes work on GitHub. Keep the date open until publication.
+2. Check CI and the **Beta candidate** artifact. Its `notes.md`, tarball and `SHA256SUMS` belong to one commit. PRs have read-only repository access. A human reviews and merges the PR.
+3. In [Beta candidate](https://github.com/tutuu9/AgentGate/actions/workflows/beta-candidate.yml), run the workflow on `main`. Leave `draft_version` empty to validate only. To prepare a draft, enter the exact package version without the leading `v`. The manual run checks the source, then verifies one archive on Windows and Ubuntu.
+4. Only the final draft job receives write access. It refuses an existing tag or release. If an upload stops partway through, inspect the existing draft and compare its commit and files against the workflow artifact before any manual recovery. Never overwrite another editor's changes.
+5. Review the unpublished prerelease, source SHA, notes and both attachments. Confirm the SHA-256 digest and test the documented installation. Tag creation and publication require separate human approval. After publication, record the date and link in the changelog and update the README status.

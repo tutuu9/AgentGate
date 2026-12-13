@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="name">
+  <title id="name">AgentGate — two approval gates</title>
+  <rect width="96" height="96" rx="21" fill="#071624"/>
+  <g fill="none" stroke-width="6" stroke-linejoin="round">
+    <path d="M13 68V24L47 11V55Z" stroke="#369eac"/>
+    <path d="M49 85V41L83 28V72Z" stroke="#6ef5db"/>
+  </g>
+</svg>
