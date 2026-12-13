@@ -79,3 +79,7 @@ This shutdown observation applies to waiting for approval. It does not establish
 - The browser displayed the completed run and reported no browser errors.
 
 Native Windows web acceptance for these scenarios is complete. The fixture repository supported draft PRs, so the ordinary-PR fallback and its separate approval gate have HTTP and fake-browser coverage only.
+
+## Workspace and provider switching
+
+A local Chromium fixture exercised Claude selection, diagnostics, plan approval, dependency confirmation, unpublished work, handoff to Codex and a second publication decision. The fixture recorded one implementation and two reviews with two mandatory checks. Light desktop (1280 px) and dark mobile (320 px) layouts fit their viewport widths. Agents, checks and GitHub were simulated for this browser exercise. See [native acceptance](acceptance.md) for the separate Windows checks.

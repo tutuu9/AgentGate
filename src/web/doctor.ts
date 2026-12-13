@@ -1,8 +1,18 @@
 import type { DoctorCheck } from '../core/contracts.ts';
-import { codexRecoveryHint } from '../adapters/doctor.ts';
+import { recoveryHint } from '../adapters/doctor.ts';
 
 // Adapter details can contain local paths and process output. Only send trusted labels.
 const labels = new Map([
+  ['linux-claude-acceptance', 'Claude on Linux'],
+  ['linux-offline-npm', 'Offline npm'],
+  ['claude-platform', 'Claude platform'],
+  ['claude-auth', 'Claude subscription'],
+  ['claude-version', 'Claude Code version'],
+  ['claude-permission-boundary', 'File permission consent'],
+  ['claude-prerequisites', 'Claude installation'],
+  ['mxc-platform', 'Microsoft MXC'],
+  ['mxc-tools', 'Offline npm and child shutdown'],
+  ['mxc-isolation', 'Process isolation'],
   ['node', 'Node.js 24'],
   ['git', 'Git'],
   ['github', 'GitHub CLI authentication'],
@@ -31,6 +41,6 @@ export function browserCheck({ name, ok }: DoctorCheck) {
   return {
     label: labels.get(name) ?? 'Sandbox check',
     ok,
-    ...(!ok ? { hint: codexRecoveryHint(name) } : {}),
+    ...(!ok ? { hint: recoveryHint(name) } : {}),
   };
 }

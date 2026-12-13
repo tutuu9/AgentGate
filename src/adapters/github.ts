@@ -466,6 +466,17 @@ export class GitHubCli implements GitHubGateway {
     }
   }
 
+  async reconcilePublication(run: Run, signal?: AbortSignal) {
+    if (!run.candidateCommit || run.publicationApproval !== run.candidateCommit)
+      throw new Error('Missing publication identity.');
+    await this.assertRunOwner(run, signal);
+    await this.branch(run.worktree, run.branch, signal);
+    const remote = await this.remoteHead(run, signal);
+    if (remote && remote !== run.candidateCommit)
+      throw new Error('Remote branch changed. Inspect it before switching agents.');
+    return this.existingPullRequest(run, signal);
+  }
+
   async publish(
     run: Run,
     draft: boolean,

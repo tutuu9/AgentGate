@@ -7,10 +7,10 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { CheckSchema, RepoSchema } from '../core/contracts.ts';
 import { FileRunStore, withRunLock } from '../core/store.ts';
-import { checkCodexEnvironment, codexRecoveryHint } from '../adapters/doctor.ts';
+import { checkEnvironmentReadiness, recoveryHint } from '../adapters/doctor.ts';
 import { cleanTerminal, redact } from '../core/safety.ts';
 import { Workflow } from '../core/workflow.ts';
-import { ClaudeRunner } from '../adapters/claude.ts';
+import { claudeChecks, checkEnvironment } from '../adapters/providers.ts';
 import { AgentSelectionSchema, createAgentRunner, ProviderSchema } from '../adapters/providers.ts';
 import { CodexSandbox } from '../adapters/sandbox.ts';
 import { GitHubCli } from '../adapters/github.ts';
@@ -44,7 +44,8 @@ Run/resume options:
   --model <id>                 Explicit model identifier for the selected provider
   --plan-model <id>            Override the model used for Codex planning and revisions
   --reasoning-effort <effort>   low, medium, high, xhigh, or max
-Provider and model options apply to this invocation only; repeat them when resuming.
+Resume uses the saved provider. Select another with --provider and confirm the switch.
+Model options and Claude consent apply once. Please repeat them when resuming.
 Doctor also accepts --provider and --accept-claude-permission-boundary.
 
 Web options:
@@ -52,7 +53,7 @@ Web options:
 The web interface uses browser approvals and does not require a terminal.
 Repository registration, check configuration, and cleanup remain CLI commands.
 
-Requires Node.js 24, Git, GitHub CLI, and a verified Codex sandbox for checks.
+Requires Node.js 24, Git, GitHub CLI, and verified isolation for checks.
 The Claude provider also requires Claude Code signed in to its separate AgentGate profile.
 Run/repo add/resume/cleanup require an interactive terminal; there is no --yes bypass.
 No merge, deployment, paid API fallback, or automatic dependency installation.
@@ -126,7 +127,16 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error(
       '--provider and --accept-claude-permission-boundary are only supported for run, resume and doctor.',
     );
-  const provider = ProviderSchema.safeParse(values.provider ?? 'codex');
+  const home = resolve(values.home ?? process.env.AGENTGATE_HOME ?? join(homedir(), '.agentgate'));
+  const store = new FileRunStore(home);
+  if (command === 'resume' && process.stdin.isTTY && process.stdout.isTTY) await store.init();
+  const previous =
+    command === 'resume' && positionals[1] && process.stdin.isTTY && process.stdout.isTTY
+      ? await store.getRun(positionals[1])
+      : undefined;
+  if (previous && !previous.provider && !values.provider)
+    throw new Error('Legacy run. Select --provider codex or claude explicitly.');
+  const provider = ProviderSchema.safeParse(values.provider ?? previous?.provider ?? 'codex');
   if (!provider.success) throw new Error('--provider must be codex or claude.');
   if (acceptBoundary && provider.data !== 'claude')
     throw new Error('--accept-claude-permission-boundary applies only to --provider claude.');
@@ -134,18 +144,19 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error(
       'The Claude provider has no OS-level isolation for its file tools; Claude Code permission rules limit them instead. Pass --accept-claude-permission-boundary to accept this explicitly.',
     );
-  const selection = AgentSelectionSchema.parse({
-    model: values.model,
-    planModel: values['plan-model'],
-    reasoningEffort: values['reasoning-effort'],
-    provider: provider.data,
-    ...(acceptBoundary ? { acceptClaudePermissionBoundary: true } : {}),
-  });
+  const selection =
+    command === 'doctor'
+      ? {}
+      : AgentSelectionSchema.parse({
+          model: values.model,
+          planModel: values['plan-model'],
+          reasoningEffort: values['reasoning-effort'],
+          provider: provider.data,
+          ...(acceptBoundary ? { acceptClaudePermissionBoundary: true } : {}),
+        });
   const interactive = ['repo', 'run', 'resume', 'cleanup'].includes(command!);
   if (interactive && (!process.stdin.isTTY || !process.stdout.isTTY))
     throw new Error('This command requires an interactive terminal for explicit approvals.');
-  const home = resolve(values.home ?? process.env.AGENTGATE_HOME ?? join(homedir(), '.agentgate'));
-  const store = new FileRunStore(home);
   const sandbox = new CodexSandbox({ home, codexPath: process.env.AGENTGATE_CODEX_PATH });
   const git = new GitHubCli({ home, ghPath: process.env.AGENTGATE_GH_PATH });
   const providerPaths = {
@@ -167,6 +178,7 @@ export async function main(argv: string[]): Promise<number> {
         sandbox,
         git,
         port,
+        claudeSandbox: (accept) => claudeChecks(providerPaths, accept),
         createAgent: (choice) => createAgentRunner(providerPaths, choice),
       });
       try {
@@ -184,21 +196,15 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (command === 'doctor') {
       return await withRunLock(store, async () => {
-        const checks = await checkCodexEnvironment(sandbox, abort.signal);
-        if (provider.data === 'claude')
-          checks.push(
-            ...(await new ClaudeRunner({
-              home,
-              claudePath: providerPaths.claudePath,
-              acceptPermissionBoundary: acceptBoundary,
-            }).doctor(abort.signal)),
-          );
+        const checks = await checkEnvironmentReadiness(
+          provider.data === 'claude' ? claudeChecks(providerPaths, acceptBoundary) : sandbox,
+          abort.signal,
+        );
         if (values.json) show(JSON.stringify(checks, null, 2));
         else
           for (const check of checks) {
             show(`${check.ok ? 'PASS' : 'BLOCKED'} ${check.name}: ${check.detail}`);
-            if (!check.ok && provider.data === 'codex')
-              show(`  Next step: ${codexRecoveryHint(check.name)}`);
+            if (!check.ok) show(`  Next step: ${recoveryHint(check.name)}`);
           }
         return checks.every((check) => check.ok) ? 0 : 2;
       });
@@ -229,7 +235,8 @@ export async function main(argv: string[]): Promise<number> {
         if (history.incomplete)
           show('Incomplete history. Invalid or unfinished records were skipped.');
         if (!history.events.length) show('No recorded transitions available.');
-        for (const event of history.events) show(`${event.at}  ${event.status}`);
+        for (const event of history.events)
+          show([event.at, event.status, event.provider].filter(Boolean).join('  '));
       }
       return 0;
     }
@@ -295,9 +302,31 @@ export async function main(argv: string[]): Promise<number> {
         return 0;
       });
     }
+    const handoff =
+      previous && previous.provider !== provider.data
+        ? {
+            from: previous.provider ?? ('unknown' as const),
+            to: provider.data,
+            updatedAt: previous.updatedAt,
+          }
+        : undefined;
+    if (
+      handoff &&
+      !(await interaction.confirm(
+        'Switch from ' +
+          handoff.from +
+          ' to ' +
+          handoff.to +
+          '? The target gets issue text, plan, worktree access, diff and repair context. Checks, review and publication approval will repeat.',
+      ))
+    )
+      return 0;
     const workflow = new Workflow({
       store,
-      sandbox,
+      provider: provider.data,
+      handoff,
+      checkEnvironment: checkEnvironment(provider.data),
+      sandbox: provider.data === 'claude' ? claudeChecks(providerPaths, acceptBoundary) : sandbox,
       git,
       ui,
       agent: createAgentRunner(providerPaths, selection),

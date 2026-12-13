@@ -4,6 +4,10 @@ User-visible changes and release notes are recorded here.
 
 ## Unreleased
 
+- Select a separate Codex model for planning and revisions with `--plan-model` or the workspace settings.
+- On supported Windows hosts, Claude Code can run mandatory checks through Microsoft MXC without Codex. Independent Claude execution on Linux remains blocked pending native acceptance.
+- Resume with the saved agent or explicitly switch between Claude Code and Codex. Switching preserves local changes and requires fresh checks, review and publication approval.
+- The redesigned workspace brings agent settings, diagnostics, progress, review and publication into one view.
 - Codex diagnostics block when the sandbox returns no isolation evidence.
 - The local web interface can check the Codex environment before a run. Blocked checks include recovery steps in the browser and terminal. CLI JSON output keeps its existing shape.
 - View recent workflow transitions with `agentgate history <run-id>` or **Run timeline** in the local browser. History remains available during active work and after a restart.

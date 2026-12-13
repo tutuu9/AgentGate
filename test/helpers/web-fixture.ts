@@ -147,6 +147,13 @@ export async function webFixture(t: Pick<TestContext, 'after'>) {
     store,
     git,
     sandbox,
+    claudeSandbox: (accept: boolean) => ({
+      ...sandbox,
+      doctor: async () => [
+        { name: 'claude-permission-boundary', ok: accept, detail: 'fixture' },
+        { name: 'mxc-tools', ok: state.doctorReady, detail: 'fixture' },
+      ],
+    }),
     async hostExecutor() {
       return { exitCode: 0, stdout: '', stderr: '', durationMs: 1 };
     },

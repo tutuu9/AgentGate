@@ -365,3 +365,14 @@ Result: passed | failed | blocked | skipped
 Sanitized command/output or CI/PR link:
 Known limitations and follow-up Issue:
 ```
+
+## Independent Claude checks on Windows
+
+The direct SDK path was exercised on Windows build 26300.10248 x64 with Node 24.22.3 and Microsoft MXC SDK 1.2.0. Run `node test/manual/verify-independent-windows.ts` from the checkout as an ordinary user. The fixture restricts PATH to Node and Windows system tools and specifies an absent Codex executable. It uses no model or GitHub login.
+
+- ProcessContainer reported the base-container tier. Both workspace modes passed the live fake-secret, outside-write, host-file integrity and environment probes. Only the writable workspace permitted a write.
+- Public TCP and loopback attempts failed inside both modes while the host baseline succeeded.
+- Offline npm preserved separate Node output streams and exit code 37. The timeout probe failed closed on deadline. A child heartbeat stopped after cancellation.
+- A real check in a path containing spaces preserved empty, quoted and metacharacter arguments. The fake GitHub token was absent.
+
+This host has Codex installed outside the fixture PATH. A clean host without Codex, an authenticated end-to-end Claude run and native Linux acceptance remain unverified. No test account or production credential was used for these probes.

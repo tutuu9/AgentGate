@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { ImplementationSchema, PlanSchema, ReviewSchema, RunSchema } from './contracts.ts';
 import type {
   AgentRunner,
+  Handoff,
   GitHubGateway,
   Run,
   SandboxRunner,
@@ -24,6 +25,9 @@ export interface WorkflowOptions {
   git: GitHubGateway;
   ui: UserInteraction;
   activeLimitMs?: number;
+  provider?: 'codex' | 'claude';
+  checkEnvironment?: string;
+  handoff?: Handoff;
 }
 
 export class Workflow {
@@ -49,6 +53,8 @@ export class Workflow {
       const id = randomUUID();
       run = RunSchema.parse({
         schemaVersion: 1,
+        provider: this.options.provider ?? 'codex',
+        checkEnvironment: this.options.checkEnvironment,
         id,
         repo,
         issue: { ...issue, title: redact(issue.title), body: redact(issue.body) },
@@ -81,6 +87,21 @@ export class Workflow {
       await release();
       throw error;
     });
+    const provider = this.options.provider ?? 'codex';
+    const handoff = this.options.handoff;
+    const changing = provider !== run.provider;
+    if (
+      run.status !== 'completed' &&
+      (changing || handoff) &&
+      (!changing ||
+        !handoff ||
+        handoff.from !== (run.provider ?? 'unknown') ||
+        handoff.to !== provider ||
+        handoff.updatedAt !== run.updatedAt)
+    ) {
+      await release();
+      throw new WorkflowBlocked('Confirm the agent change for the current run before resuming.');
+    }
     try {
       if (run.status === 'completed') return run;
       if (run.activeStartedAt !== undefined) {
@@ -104,6 +125,46 @@ export class Workflow {
         throw new WorkflowBlocked('Repository identity or base branch changed. Start a new run.');
       }
       await this.assertSeparateStorage(currentRepo.path);
+      const environmentChanged = run.checkEnvironment !== this.options.checkEnvironment;
+      if (changing || environmentChanged) {
+        if (run.publicationApproval) {
+          if (!git.reconcilePublication)
+            throw new WorkflowBlocked('Verify the previous publication before changing agents.');
+          const url = await git.reconcilePublication(run, signal);
+          if (url) {
+            run.prUrl = url;
+            await this.transition(run, 'completed', 'Recovered pull request: ' + url);
+            return run;
+          }
+        }
+        const previousChecks = {
+          passed: run.checks.filter((c) => c.exitCode === 0).length,
+          total: run.checks.length,
+          review: !run.review
+            ? 'pending'
+            : run.review.findings.some((f) => f.severity === 'blocking')
+              ? 'blocked'
+              : 'passed',
+        };
+        await store.appendEvent(run.id, {
+          at: new Date().toISOString(),
+          status: run.status,
+          provider: run.provider,
+          previousChecks,
+        });
+        const candidate = run.candidateCommit;
+        const checked = run.checkedTree;
+        this.revokeResult(run);
+        if (['review', 'publish'].includes(run.checkpoint)) run.checkpoint = 'check';
+        if (candidate && checked && (await git.snapshot(run.worktree, signal)) === checked) {
+          await git.verifyCommit(run.worktree, candidate, checked, signal);
+          run.candidateCommit = candidate;
+        }
+        run.provider = provider;
+        run.checkEnvironment = this.options.checkEnvironment;
+        run.updatedAt = new Date().toISOString();
+        await store.saveRun(run);
+      }
       if (JSON.stringify(currentRepo.checks) !== JSON.stringify(run.repo.checks)) {
         run.repo = currentRepo;
         this.revokePlan(run);
@@ -456,6 +517,7 @@ export class Workflow {
     await this.options.store.appendEvent(run.id, {
       at: run.updatedAt,
       status,
+      provider: run.provider,
       message: run.message,
     });
     this.options.ui.show(`${run.id}: ${status}${message ? `\n${redact(message)}` : ''}`);

@@ -3,7 +3,43 @@ import type { AgentRunner } from '../core/contracts.ts';
 import { ClaudeRunner } from './claude.ts';
 import { CodexModelOptionsSchema, CodexRunner } from './codex.ts';
 
-export const ProviderSchema = z.enum(['codex', 'claude']);
+import { ProviderSchema, type SandboxRunner } from '../core/contracts.ts';
+import { linuxClaudeChecks } from './linux-checks.ts';
+import { MxcSandbox } from './mxc.ts';
+import { CODEX_VERSION } from './sandbox.ts';
+export { ProviderSchema };
+
+export function checkEnvironment(provider: Provider = 'codex') {
+  return provider === 'codex'
+    ? 'codex-' + CODEX_VERSION + '-' + process.platform
+    : process.platform === 'linux'
+      ? 'bubblewrap-linux'
+      : 'mxc-1.2.0-' + process.platform;
+}
+
+export function claudeChecks(paths: ProviderPaths, accept = false): SandboxRunner {
+  const sandbox =
+    process.platform === 'linux' ? linuxClaudeChecks(paths.home) : new MxcSandbox(paths.home);
+  const agent = new ClaudeRunner({
+    home: paths.home,
+    claudePath: paths.claudePath,
+    acceptPermissionBoundary: accept,
+  });
+  return {
+    async doctor(signal) {
+      const checks = await sandbox.doctor(signal);
+      if (!checks.length)
+        checks.push({
+          name: 'sandbox-evidence',
+          ok: false,
+          detail: 'No sandbox isolation evidence was returned.',
+        });
+      const auth = await agent.doctor(signal);
+      return checks.concat(auth);
+    },
+    check: (spec, tree, signal) => sandbox.check(spec, tree, signal),
+  };
+}
 export type Provider = z.infer<typeof ProviderSchema>;
 
 export const AgentSelectionOptionsSchema = CodexModelOptionsSchema.extend({

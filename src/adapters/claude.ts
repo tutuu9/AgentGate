@@ -16,7 +16,12 @@ import {
   type ModelOptions,
 } from './agent-prompt.ts';
 import { execute, type Executor } from './process.ts';
-import { cleanupPreservingError, diagnostic, isolatedEnvironment } from './sandbox.ts';
+import {
+  canonicalDirectory,
+  cleanupPreservingError,
+  diagnostic,
+  isolatedEnvironment,
+} from './sandbox.ts';
 
 /** Validated on Windows 11 only; other versions need a new compatibility review. */
 export const CLAUDE_VERSION = '2.1.287';
@@ -292,7 +297,7 @@ export class ClaudeRunner implements AgentRunner {
   private async scratch() {
     const runtime = join(this.home, 'runtime');
     for (const owned of [this.home, runtime, claudeConfigDirectory(this.home)]) {
-      await mkdir(owned, { recursive: true, mode: 0o700 });
+      await canonicalDirectory(owned, true);
       if (process.platform !== 'win32') await chmod(owned, 0o700);
     }
     const directory = await mkdtemp(join(runtime, 'claude-'));
