@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { RepoSchema, RunSchema, type RepoProfile, type Run } from './contracts.ts';
 import { hasUncertainTermination } from './errors.ts';
 import { scrubForStorage } from './safety.ts';
+import { MAX_HISTORY_BYTES, parseHistory, type RunHistory } from './history.ts';
 
 const LockSchema = z.object({
   pid: z.number().int().positive(),
@@ -130,6 +131,35 @@ export class FileRunStore {
     const names = await this.list('runs');
     const runs = await Promise.all(names.map((name) => this.getRun(name)));
     return runs.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  async getHistory(id: string): Promise<RunHistory> {
+    const key = runId(id);
+    await this.getRun(key);
+    const path = await this.path('events', `${key}.jsonl`);
+    if (!(await this.assertFile(path, true)))
+      return { events: [], truncated: false, incomplete: false };
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      await this.assertOpenFile(path, file);
+      const { size } = await file.stat();
+      // Snapshot the end offset so an active writer cannot grow this read indefinitely.
+      const tail = Buffer.alloc(Math.min(size, MAX_HISTORY_BYTES + 1));
+      let offset = 0;
+      while (offset < tail.length) {
+        const { bytesRead } = await file.read(
+          tail,
+          offset,
+          tail.length - offset,
+          size - tail.length + offset,
+        );
+        if (!bytesRead) throw new Error('Run history changed during the read. Retry.');
+        offset += bytesRead;
+      }
+      return parseHistory(tail);
+    } finally {
+      await file.close();
+    }
   }
 
   async appendEvent(id: string, event: Record<string, unknown>): Promise<void> {

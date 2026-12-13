@@ -87,6 +87,10 @@ export class WebController {
     });
   }
 
+  async getHistory(id: string) {
+    return browserCopy(await this.options.store.getHistory(identifier(id)));
+  }
+
   getOperation(id: string): WebOperation {
     const operation = this.operations.get(identifier(id));
     if (!operation) throw new WebError(404, 'Operation not found in this server session.');
