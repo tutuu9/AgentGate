@@ -20,6 +20,7 @@ test('web workflow requires plan, dependency, and exact-commit publication decis
   const operation = await f.start({
     ...f.startBody(),
     model: 'gpt-6.1-sol',
+    planModel: 'gpt-planner',
     reasoningEffort: 'high',
   });
   const plan = await f.prompt('plan');
@@ -48,6 +49,7 @@ test('web workflow requires plan, dependency, and exact-commit publication decis
   assert.deepEqual(f.state.modelOptions, [
     {
       model: 'gpt-6.1-sol',
+      planModel: 'gpt-planner',
       reasoningEffort: 'high',
       provider: undefined,
       acceptClaudePermissionBoundary: undefined,
@@ -68,6 +70,7 @@ test('web passes an explicitly accepted Claude provider selection to the agent f
   assert.deepEqual(f.state.modelOptions, [
     {
       model: 'sonnet',
+      planModel: undefined,
       reasoningEffort: undefined,
       provider: 'claude',
       acceptClaudePermissionBoundary: true,
@@ -109,11 +112,38 @@ test('declined dependencies pause until an explicit resume and new readiness dec
   assert.equal((await f.finished(operation.id)).resultStatus, 'preparing');
   assert.equal((await f.getState()).prompt, null);
   assert.deepEqual(f.state.stages, ['plan']);
-  const resumed = await f.json<WebOperation>(`/api/runs/${prepared.run.id}/resume`, {
+  const resumePath = `/api/runs/${prepared.run.id}/resume`;
+  const unsupportedPlanModel = await f.send(resumePath, {
     method: 'POST',
-    body: { requestId: randomUUID() },
+    body: {
+      requestId: randomUUID(),
+      provider: 'claude',
+      acceptClaudePermissionBoundary: true,
+      planModel: 'gpt-resume-planner',
+    },
+  });
+  assert.equal(unsupportedPlanModel.status, 400, unsupportedPlanModel.text);
+  const resumed = await f.json<WebOperation>(resumePath, {
+    method: 'POST',
+    body: { requestId: randomUUID(), planModel: 'gpt-resume-planner' },
   });
   const next = await f.prompt('prepared');
+  assert.deepEqual(f.state.modelOptions, [
+    {
+      model: undefined,
+      planModel: undefined,
+      reasoningEffort: undefined,
+      provider: undefined,
+      acceptClaudePermissionBoundary: undefined,
+    },
+    {
+      model: undefined,
+      planModel: 'gpt-resume-planner',
+      reasoningEffort: undefined,
+      provider: undefined,
+      acceptClaudePermissionBoundary: undefined,
+    },
+  ]);
   assert.notEqual(next.id, prepared.id);
   await f.respond(next, 'approve');
   await f.respond(await f.prompt('publication'), 'reject');
@@ -457,9 +487,11 @@ test('malformed, oversized and authority-bearing bodies fail before workflow exe
     { ordinaryPrApproved: true },
     { repo: '../state' },
     { model: 'bad model' },
+    { planModel: 'bad model' },
     { reasoningEffort: 'unknown' },
     { provider: 'claude' },
     { provider: 'claude', acceptClaudePermissionBoundary: false },
+    { provider: 'claude', acceptClaudePermissionBoundary: true, planModel: 'gpt-planner' },
     { provider: 'codex', acceptClaudePermissionBoundary: true },
     { provider: 'other' },
   ]) {

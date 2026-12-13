@@ -1,10 +1,9 @@
 import { z } from 'zod';
-import { ModelOptionsSchema } from '../adapters/agent-prompt.ts';
-import { checkProviderSelection, ProviderSelectionShape } from '../adapters/providers.ts';
+import { AgentSelectionOptionsSchema, checkProviderSelection } from '../adapters/providers.ts';
 import { RepoSchema, type RepoProfile, type Run } from '../core/contracts.ts';
 import type { PullRequestDraft } from '../core/publication.ts';
 
-const ResumeRequestShape = ModelOptionsSchema.extend(ProviderSelectionShape).extend({
+const ResumeRequestShape = AgentSelectionOptionsSchema.extend({
   requestId: z.string().uuid(),
 });
 export const ResumeRequestSchema = ResumeRequestShape.strict().superRefine(checkProviderSelection);
