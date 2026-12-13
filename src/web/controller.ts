@@ -222,6 +222,7 @@ export class WebController {
         sandbox: this.options.sandbox,
         agent: this.options.createAgent({
           model: request.model,
+          planModel: request.planModel,
           reasoningEffort: request.reasoningEffort,
           provider: request.provider,
           acceptClaudePermissionBoundary: request.acceptClaudePermissionBoundary,
