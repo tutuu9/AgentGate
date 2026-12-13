@@ -4,13 +4,25 @@ User-visible changes and release notes are recorded here.
 
 ## Unreleased
 
-- Select a separate Codex model for planning and revisions with `--plan-model` or the workspace settings.
-- On supported Windows hosts, Claude Code can run mandatory checks through Microsoft MXC without Codex. Independent Claude execution on Linux remains blocked pending native acceptance.
-- Resume with the saved agent or explicitly switch between Claude Code and Codex. Switching preserves local changes and requires fresh checks, review and publication approval.
+## 0.2.0-beta.3
+
+### Added
+
 - The redesigned workspace brings agent settings, diagnostics, progress, review and publication into one view.
-- Codex diagnostics block when the sandbox returns no isolation evidence.
-- The local web interface can check the Codex environment before a run. Blocked checks include recovery steps in the browser and terminal. CLI JSON output keeps its existing shape.
+- Select a separate Codex model for planning and revisions with `--plan-model` or the workspace settings.
 - View recent workflow transitions with `agentgate history <run-id>` or **Run timeline** in the local browser. History remains available during active work and after a restart.
+- Resume with the saved agent or explicitly switch between Claude Code and Codex. Switching preserves local changes and requires fresh checks, review and publication approval.
+- On supported Windows hosts, Claude Code can run mandatory checks through Microsoft MXC without Codex. Use Node.js 24.21+ in the 24.x line with optional dependencies. Independent Claude execution on Linux remains blocked pending native acceptance.
+- The local web interface can check the Codex environment before a run. Blocked checks include recovery steps in the browser and terminal. CLI JSON output keeps its existing shape.
+
+### Fixed
+
+- Codex diagnostics block when the sandbox returns no isolation evidence.
+
+### Documentation and releases
+
+- Follow the two approvals in a short demo, install a verified archive from the quick start, and find contribution and reporting guides from the README.
+- Maintainers can prepare an unpublished GitHub prerelease from a tested beta package.
 
 ## 0.2.0-beta.2 — 2026-11-21
 

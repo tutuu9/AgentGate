@@ -6,7 +6,14 @@ on:
       - package.json
       - package-lock.json
       - .github/workflows/beta-candidate.yml
+      - scripts/beta-notes.ts
+      - CHANGELOG.md
   workflow_dispatch:
+    inputs:
+      draft_version:
+        description: 'Optional beta version without v. Leave blank for checks only. Drafts require main.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -33,9 +40,15 @@ jobs:
           persist-credentials: false
       - id: candidate
         name: Select beta version from the candidate commit
+        env:
+          REQUESTED: ${{ inputs.draft_version }}
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           version=$(node -p 'const v = require("./package.json").version; /^\d+\.\d+\.\d+-beta\.\d+$/.test(v) ? v : ""')
+          if [[ -n "$REQUESTED" ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$REQUESTED" = "$version"
+          fi
           if [[ -n "$version" ]]; then
             echo "version=$version" >> "$GITHUB_OUTPUT"
             echo "artifact=agentgate-$version-$SOURCE_COMMIT-attempt$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -51,8 +64,13 @@ jobs:
           VERSION: ${{ steps.candidate.outputs.version }}
         run: |
           npm ci
-          npm run build
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            npm run check
+          else
+            npm run build
+          fi
           mkdir "$RUNNER_TEMP/beta-candidate"
+          node scripts/beta-notes.ts > "$RUNNER_TEMP/beta-candidate/notes.md"
           npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP/beta-candidate" > "$RUNNER_TEMP/pack.json"
           node scripts/verify-package.mjs "$RUNNER_TEMP/pack.json"
           cd "$RUNNER_TEMP/beta-candidate"
@@ -66,6 +84,7 @@ jobs:
           path: |
             ${{ runner.temp }}/beta-candidate/agentgate-${{ steps.candidate.outputs.version }}.tgz
             ${{ runner.temp }}/beta-candidate/SHA256SUMS
+            ${{ runner.temp }}/beta-candidate/notes.md
           if-no-files-found: error
           retention-days: 30
 
@@ -100,3 +119,43 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund --prefix "$prefix" "$RUNNER_TEMP/beta-candidate/agentgate-$VERSION.tgz"
           node test/manual/verify-cli-package.ts --installed-prefix "$prefix"
           node test/manual/verify-web-package.ts --installed-prefix "$prefix"
+
+  draft:
+    name: Prepare unpublished prerelease
+    needs: [package, install]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.draft_version != '' && inputs.draft_version == needs.package.outputs.version
+    concurrency: agentgate-draft-${{ needs.package.outputs.version }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No checkout, package install or execution of downloaded code in this job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: ${{ runner.temp }}/beta-candidate
+      - name: Check the package and refuse existing tags, drafts or releases
+        working-directory: ${{ runner.temp }}/beta-candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          archive="agentgate-$VERSION.tgz"
+          sha256sum "$archive" | diff - SHA256SUMS
+          test -s notes.md
+          tag="v$VERSION"
+          repo="repos/$GITHUB_REPOSITORY"
+          tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+          releases=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "refs/tags/$tag" <<< "$tags" || grep -Fxq "$tag" <<< "$releases"; then
+            echo "::error::Existing tag or release for $tag. Review it manually."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" \
+            --draft --prerelease --title "AgentGate $tag" --notes-file notes.md \
+            "$archive" SHA256SUMS
