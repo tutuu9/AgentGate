@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 356" width="1200" height="356" role="img" aria-labelledby="title description">
+  <title id="title">AgentGate</title>
+  <desc id="description">Two turquoise gates mark plan approval and commit approval on the path from a GitHub issue to a pull request.</desc>
+  <defs>
+    <radialGradient id="sky" cx="83%" cy="85%" r="74%">
+      <stop stop-color="#104055"/>
+      <stop offset="1" stop-color="#071424"/>
+    </radialGradient>
+    <linearGradient id="edge" x2="0.9" y2="1">
+      <stop stop-color="#d0fff2"/>
+      <stop offset=".48" stop-color="#35e4ca"/>
+      <stop offset="1" stop-color="#8fffea"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".95" y2=".6">
+      <stop stop-color="#64feef" stop-opacity=".29"/>
+      <stop offset=".63" stop-color="#34bace" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#2fffd6" stop-opacity=".13"/>
+    </linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#99ffff" opacity=".22"/>
+    </pattern>
+    <filter id="halo" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <path id="gate" d="M0 10Q0 3 8 0L144 -52Q152 -55 152 -46V142Q152 149 144 152L8 204Q0 207 0 198Z"/>
+    <g id="portal">
+      <use href="#gate" fill="none" stroke="#29efd5" stroke-width="7" filter="url(#halo)" opacity=".65"/>
+      <use href="#gate" fill="url(#glass)" stroke="url(#edge)" stroke-width="3"/>
+    </g>
+  </defs>
+  <rect width="1200" height="356" fill="url(#sky)"/>
+  <rect x="638" width="562" height="356" fill="url(#grid)"/>
+  <g fill="none" stroke="#7cf6ef" stroke-opacity=".23">
+    <path d="M685 356L1200 160M748 356L1200 184M811 356L1200 208M874 356L1200 232M937 356L1200 256M1000 356L1200 280M1063 356L1200 304M1126 356L1200 328"/>
+  </g>
+  <use href="#portal" x="758" y="75" opacity=".72"/>
+  <use href="#portal" x="920" y="139"/>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="66" y="82" font-size="21" font-weight="600" letter-spacing="3.5" fill="#71ebd6">GITHUB ISSUE  →  PULL REQUEST</text>
+    <text x="60" y="204" font-weight="700" font-size="112" letter-spacing="-6" fill="#f3faff">Agent<tspan fill="#69efd9">Gate</tspan></text>
+    <text x="66" y="265" font-size="29" fill="#c6d9e8">Run coding agents locally.</text>
+    <text x="66" y="305" font-size="29" fill="#c6d9e8">Approve the plan and the exact commit.</text>
+  </g>
+</svg>
